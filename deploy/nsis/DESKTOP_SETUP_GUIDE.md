@@ -134,10 +134,10 @@ storage:
 
 auth:
   enabled: true
-  jwt_secret: "your-secret-key-at-least-32-characters-long"
+  jwt_secret: "<32 or more random characters>"   # example values are rejected at startup
   initial_admin:
     username: admin
-    password: changeme
+    password: "<a real password>"                # "changeme" is rejected at startup
 
 alerting:
   enabled: true
@@ -210,7 +210,7 @@ PGPulse automatically runs migrations on startup to create its schema.
 | `storage.dsn` | string | _(empty)_ | Storage DB connection string. Empty = live mode (in-memory) |
 | `storage.use_timescaledb` | bool | `true` | Use TimescaleDB hypertables for metric storage |
 | `storage.retention_days` | int | `30` | How many days of metric history to keep |
-| `auth.enabled` | bool | `false` | Enable JWT authentication |
+| `auth.enabled` | bool | `true` when `storage.dsn` is set, otherwise `false` | JWT authentication. When off, the HTTP server listens on loopback only |
 | `auth.jwt_secret` | string | _(empty)_ | JWT signing secret (minimum 32 characters) |
 | `alerting.enabled` | bool | `false` | Enable the alert engine |
 | `alerting.default_consecutive_count` | int | `3` | Consecutive violations before alert fires |

@@ -15,10 +15,10 @@ server:
 # storage:
 #   dsn: "postgres://pgpulse:CHANGE_ME@localhost:5432/pgpulse?sslmode=disable"
 
-# Authentication (requires storage)
+# Authentication (on by default once storage.dsn is set; these values are then required)
 # auth:
 #   enabled: true
-#   jwt_secret: "change-me-to-a-random-string"
+#   jwt_secret: ""        # at least 32 random characters; example values are rejected
 #   initial_admin:
 #     username: "admin"
-#     password: "change-me"
+#     password: ""        # set a real password

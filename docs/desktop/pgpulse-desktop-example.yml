@@ -43,10 +43,10 @@ storage:
 # -----------------------------------------------------------------------------
 auth:
   enabled: true
-  jwt_secret: "CHANGE-ME-to-a-random-string-at-least-32-chars"
+  jwt_secret: ""             # REQUIRED: at least 32 random characters; example values are rejected
   initial_admin:
     username: admin
-    password: changeme       # change this after first login!
+    password: ""             # REQUIRED for the first start: set a real password
 
 # -----------------------------------------------------------------------------
 # Alerting engine + email notifications

@@ -45,9 +45,11 @@ func main() {
 	flagTargetUser := flag.String("target-user", "pgpulse_monitor", "PostgreSQL user")
 	flagTargetPassword := flag.String("target-password", "", "PostgreSQL password")
 	flagTargetDBName := flag.String("target-dbname", "postgres", "PostgreSQL database")
-	flagListen := flag.String("listen", "", "HTTP listen address:port (default :8989)")
+	flagListen := flag.String("listen", "", "HTTP listen address:port (default :8989; loopback only when auth is off)")
 	flagHistory := flag.Duration("history", 2*time.Hour, "Memory retention for live mode")
-	flagNoAuth := flag.Bool("no-auth", false, "Disable authentication")
+	flagNoAuth := flag.Bool("no-auth", false, "Disable authentication (the server then listens on loopback only)")
+	flagAllowRemoteNoAuth := flag.Bool("allow-remote-no-auth", false,
+		"With authentication disabled, allow listening on a non-loopback address. Every request is served as super_admin.")
 	flagConfig := flag.String("config", "pgpulse.yml", "Config file path")
 	flag.Parse()
 
@@ -80,7 +82,7 @@ func main() {
 	}
 
 	// Load config, allowing missing file when CLI target is provided.
-	cfg, err := config.Load(*flagConfig)
+	cfg, err := config.LoadWithOptions(*flagConfig, config.LoadOptions{DisableAuth: *flagNoAuth})
 	if err != nil {
 		if cliInstance != nil {
 			// No config file but --target provided — use defaults.
@@ -108,6 +110,27 @@ func main() {
 	}
 	if cfg.Server.Listen == "" {
 		cfg.Server.Listen = ":8989"
+	}
+
+	// Fail closed: with authentication off every request is served as
+	// super_admin, so the listener is restricted to loopback. Desktop mode
+	// serves the router over IPC and opens no listener.
+	if GetDesktopMode() != "desktop" {
+		listen, narrowed, listenErr := config.ResolveListen(cfg.Server.Listen, cfg.Auth.Enabled, *flagAllowRemoteNoAuth)
+		if listenErr != nil {
+			logger.Error("unsafe listen address", "err", listenErr)
+			os.Exit(1)
+		}
+		if narrowed {
+			logger.Warn("authentication is disabled: listening on loopback only",
+				"configured", cfg.Server.Listen, "listen", listen,
+				"hint", "enable auth to listen on other interfaces")
+		}
+		if !cfg.Auth.Enabled && *flagAllowRemoteNoAuth {
+			logger.Warn("authentication is disabled and --allow-remote-no-auth is set: "+
+				"anyone who can reach this address has super_admin access", "listen", listen)
+		}
+		cfg.Server.Listen = listen
 	}
 
 	// Reconfigure logger with the level from config.
@@ -449,6 +472,10 @@ func main() {
 					logger.Error("auth enabled but no users exist and auth.initial_admin not configured")
 					os.Exit(1)
 				}
+				if cfg.Auth.InitialAdmin.Username == "" || cfg.Auth.InitialAdmin.Password == "" {
+					logger.Error("auth enabled but no users exist and auth.initial_admin has an empty username or password")
+					os.Exit(1)
+				}
 				hash, err := auth.HashPassword(cfg.Auth.InitialAdmin.Password, cfg.Auth.BcryptCost)
 				if err != nil {
 					logger.Error("failed to hash initial admin password", "err", err)
@@ -461,6 +488,8 @@ func main() {
 				logger.Warn("created initial admin user — change password immediately",
 					"username", cfg.Auth.InitialAdmin.Username)
 			}
+
+			warnPlaceholderAdminPassword(ctx, userStore, cfg.Auth.InitialAdmin, logger)
 
 			refreshSecret := cfg.Auth.RefreshSecret
 			if refreshSecret == "" {
@@ -518,6 +547,40 @@ func main() {
 		startServer(ctx, stop, cfg, apiServer, store, logger,
 			&orchestrator.NoOpAlertEvaluator{}, &orchestrator.NoOpAlertDispatcher{}, nil, nil, nil, nil, nil, nil, nil)
 	}
+}
+
+// placeholderPasswordChecker is the part of auth.UserStore that
+// warnPlaceholderAdminPassword needs.
+type placeholderPasswordChecker interface {
+	GetByUsername(ctx context.Context, username string) (*auth.User, error)
+}
+
+// warnPlaceholderAdminPassword logs a warning when the account named "admin",
+// or the one named in auth.initial_admin, still has one of the published
+// example passwords. Config validation stops new deployments from seeding
+// such an account; this covers accounts seeded by an earlier version.
+// It returns true when a warning was logged.
+func warnPlaceholderAdminPassword(ctx context.Context, users placeholderPasswordChecker, initial *config.InitialAdminConfig, logger *slog.Logger) bool {
+	names := []string{"admin"}
+	if initial != nil && initial.Username != "" && initial.Username != "admin" {
+		names = append(names, initial.Username)
+	}
+	warned := false
+	for _, name := range names {
+		user, err := users.GetByUsername(ctx, name)
+		if err != nil || user == nil || !user.Active {
+			continue
+		}
+		for _, pw := range config.PlaceholderPasswords() {
+			if auth.CheckPassword(pw, user.PasswordHash) == nil {
+				logger.Warn("account still has the published example password — change it now",
+					"username", name)
+				warned = true
+				break
+			}
+		}
+	}
+	return warned
 }
 
 // seedInstancesFromConfig seeds YAML-configured instances into the database.

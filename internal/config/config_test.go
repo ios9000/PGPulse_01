@@ -27,6 +27,8 @@ storage:
   dsn: "postgres://user:pass@localhost/pgpulse"
   use_timescaledb: true
   retention_days: 60
+auth:
+  enabled: false
 instances:
   - id: "test-db"
     dsn: "postgres://monitor:pass@localhost/postgres"
@@ -266,6 +268,8 @@ func TestLoad_EmailChannel_MissingEmailConfig(t *testing.T) {
 	path := writeTempYAML(t, `
 storage:
   dsn: "postgres://user:pass@localhost/pgpulse"
+auth:
+  enabled: false
 alerting:
   enabled: true
   default_channels: ["email"]
@@ -283,6 +287,8 @@ func TestLoad_EmailChannel_MissingHost(t *testing.T) {
 	path := writeTempYAML(t, `
 storage:
   dsn: "postgres://user:pass@localhost/pgpulse"
+auth:
+  enabled: false
 alerting:
   enabled: true
   default_channels: ["email"]
@@ -306,6 +312,8 @@ func TestLoad_EmailChannel_Valid(t *testing.T) {
 	path := writeTempYAML(t, `
 storage:
   dsn: "postgres://user:pass@localhost/pgpulse"
+auth:
+  enabled: false
 alerting:
   enabled: true
   default_channels: ["email"]

@@ -5,7 +5,7 @@
 #   pgpulse-server --target "postgres://user:pass@host:5432/postgres"
 
 server:
-  # listen: ":8989"     # HTTP listen address (override with --listen)
+  # listen: ":8989"     # HTTP listen address (override with --listen); loopback only while auth is off
   # port: 8989          # HTTP port (alternative to listen)
   log_level: info        # debug, info, warn, error
 
@@ -15,13 +15,14 @@ server:
 #   use_timescaledb: true
 #   retention_days: 30
 
-# Authentication — disabled by default; requires storage.dsn
+# Authentication — on by default as soon as storage.dsn is set, so these
+# values are required then. Without storage (live mode) auth is off and the
+# server listens on 127.0.0.1 only.
 # auth:
-#   enabled: true
-#   jwt_secret: "your-secret-key-at-least-32-characters-long"
+#   jwt_secret: ""       # at least 32 random characters: openssl rand -base64 32
 #   initial_admin:
 #     username: admin
-#     password: CHANGE_ME  # hashed on startup; change immediately
+#     password: ""       # set a real password; hashed on startup
 
 # Alerting — disabled by default; requires storage.dsn
 # alerting:
