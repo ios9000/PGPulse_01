@@ -1,12 +1,12 @@
 {
-  "generated_at": "2026-11-05T06:50:06Z",
-  "route": "docker: official postgres:\u003cmajor\u003e images, `postgres@sha256:a26d06e6878f114ab53aace021fd9c599b498cca4c5ba2c18b34aee472f20148`, `postgres@sha256:40e8c839f86c404f9bd1c456bb83f11b205f2cd95d753b34c2d074e89ecee786`, `postgres@sha256:5db6dac2ef5dcff512f4f00a009c3c332b9f2f28f24277175bf3e4a3d02ef83a`, `postgres@sha256:3b0cda93be7c8dba2ed484d19393d93845dc3dafb88973e248ba8e6d99d784e1`, `postgres@sha256:3a4264520e121176619f54ff867d12774bc81e95e7b84db58d63bccdb6144b81`",
-  "commit": "1a22e4a",
+  "generated_at": "2026-12-18T20:31:48Z",
+  "route": "docker: official postgres:\u003cmajor\u003e images, `postgres@sha256:c0e9c0e9bac7e4c1834b698217a03ee5c708de30d313c84a506972de0e24b059`, `postgres@sha256:3b20550d48c2ef3e63b1ad306b2189e13cea84344278a91d40ad1ece79ccea81`, `postgres@sha256:a58e0deb74f7f4e9241cabc21dc18b9ba9d1e6d311fe099edbfd52fc8692c811`, `postgres@sha256:2c8b5bd9fc09bfde001dd6a6f7cd19294a20be098d555b64c945a1de8a233a49`, `postgres@sha256:ee424c089b6914364967a22e5a14775073126c4ac9e6b4b2e377d48dfea46f4f`",
+  "commit": "3250e3c",
   "servers": [
     {
       "label": "pg14",
-      "server_version": "14.24 (Debian 14.24-1.pgdg13+2)",
-      "server_version_num": 140024,
+      "server_version": "14.25 (Debian 14.25-1.pgdg13+1)",
+      "server_version_num": 140025,
       "detected": "14.0",
       "is_recovery": false,
       "collectors": [
@@ -25,7 +25,7 @@
               "rows": 1
             }
           ],
-          "duration_ms": 3
+          "duration_ms": 2
         },
         {
           "name": "cache",
@@ -38,7 +38,7 @@
               "rows": 1
             }
           ],
-          "duration_ms": 12
+          "duration_ms": 11
         },
         {
           "name": "wait_events",
@@ -51,7 +51,7 @@
               "rows": 0
             }
           ],
-          "duration_ms": 2
+          "duration_ms": 1
         },
         {
           "name": "lock_tree",
@@ -64,7 +64,7 @@
               "rows": 0
             }
           ],
-          "duration_ms": 2
+          "duration_ms": 1
         },
         {
           "name": "long_transactions",
@@ -106,7 +106,7 @@
               "rows": 0
             }
           ],
-          "duration_ms": 1
+          "duration_ms": 0
         },
         {
           "name": "replication_lag",
@@ -157,7 +157,7 @@
               "rows": 1
             }
           ],
-          "duration_ms": 4
+          "duration_ms": 3
         },
         {
           "name": "statements_top",
@@ -190,7 +190,7 @@
               "rows": 1
             }
           ],
-          "duration_ms": 0
+          "duration_ms": 1
         },
         {
           "name": "progress_vacuum",
@@ -242,7 +242,7 @@
               "rows": 0
             }
           ],
-          "duration_ms": 2
+          "duration_ms": 4
         },
         {
           "name": "progress_basebackup",
@@ -273,7 +273,7 @@
         {
           "name": "os_sql",
           "path": "primary",
-          "status": "warn",
+          "status": "degraded",
           "points": 0,
           "statements": [
             {
@@ -283,46 +283,14 @@
               ],
               "rows": 0,
               "error": "ERROR: permission denied for function pg_read_file (SQLSTATE 42501)"
-            },
-            {
-              "sql": "SELECT pg_read_file($1)",
-              "args": [
-                "/proc/uptime"
-              ],
-              "rows": 0,
-              "error": "ERROR: permission denied for function pg_read_file (SQLSTATE 42501)"
-            },
-            {
-              "sql": "SELECT pg_read_file($1)",
-              "args": [
-                "/proc/loadavg"
-              ],
-              "rows": 0,
-              "error": "ERROR: permission denied for function pg_read_file (SQLSTATE 42501)"
-            },
-            {
-              "sql": "SELECT pg_read_file($1)",
-              "args": [
-                "/proc/stat"
-              ],
-              "rows": 0,
-              "error": "ERROR: permission denied for function pg_read_file (SQLSTATE 42501)"
-            },
-            {
-              "sql": "SELECT pg_read_file($1)",
-              "args": [
-                "/proc/diskstats"
-              ],
-              "rows": 0,
-              "error": "ERROR: permission denied for function pg_read_file (SQLSTATE 42501)"
             }
           ],
-          "duration_ms": 3
+          "duration_ms": 0
         },
         {
           "name": "server_info",
           "path": "primary",
-          "status": "warn",
+          "status": "degraded",
           "points": 6,
           "statements": [
             {
@@ -348,17 +316,9 @@
               ],
               "rows": 0,
               "error": "ERROR: permission denied for function pg_read_file (SQLSTATE 42501)"
-            },
-            {
-              "sql": "SELECT pg_read_file($1)",
-              "args": [
-                "/etc/os-release"
-              ],
-              "rows": 0,
-              "error": "ERROR: permission denied for function pg_read_file (SQLSTATE 42501)"
             }
           ],
-          "duration_ms": 4
+          "duration_ms": 3
         },
         {
           "name": "database_sizes",
@@ -429,11 +389,93 @@
           "duration_ms": 0
         },
         {
+          "name": "os_sql",
+          "path": "grants",
+          "status": "ok",
+          "points": 9,
+          "statements": [
+            {
+              "sql": "SELECT pg_read_file($1)",
+              "args": [
+                "/proc/meminfo"
+              ],
+              "rows": 1
+            },
+            {
+              "sql": "SELECT pg_read_file($1)",
+              "args": [
+                "/proc/uptime"
+              ],
+              "rows": 1
+            },
+            {
+              "sql": "SELECT pg_read_file($1)",
+              "args": [
+                "/proc/loadavg"
+              ],
+              "rows": 1
+            },
+            {
+              "sql": "SELECT pg_read_file($1)",
+              "args": [
+                "/proc/stat"
+              ],
+              "rows": 1
+            },
+            {
+              "sql": "SELECT pg_read_file($1)",
+              "args": [
+                "/proc/diskstats"
+              ],
+              "rows": 1
+            }
+          ],
+          "duration_ms": 2
+        },
+        {
+          "name": "server_info",
+          "path": "grants",
+          "status": "ok",
+          "points": 8,
+          "statements": [
+            {
+              "sql": "SELECT extract(epoch FROM pg_postmaster_start_time())::bigint",
+              "rows": 1
+            },
+            {
+              "sql": "SELECT pg_is_in_backup()::int AS is_backup",
+              "rows": 1
+            },
+            {
+              "sql": "SELECT COALESCE(max(age(datfrozenxid))::float / 2147483647 * 100, 0) FROM pg_database WHERE datallowconn",
+              "rows": 1
+            },
+            {
+              "sql": "SELECT COALESCE(max(mxid_age(datminmxid))::float8 / (2147483648)::float8 * 100, 0) FROM pg_database WHERE datallowconn",
+              "rows": 1
+            },
+            {
+              "sql": "SELECT pg_read_file($1)",
+              "args": [
+                "/etc/hostname"
+              ],
+              "rows": 1
+            },
+            {
+              "sql": "SELECT pg_read_file($1)",
+              "args": [
+                "/etc/os-release"
+              ],
+              "rows": 1
+            }
+          ],
+          "duration_ms": 3
+        },
+        {
           "name": "database",
           "path": "primary",
-          "status": "fail",
-          "error": "1 sub-collectors failed (first: large_object_sizes scan: ERROR: permission denied for table pg_largeobject (SQLSTATE 42501))",
-          "points": 217,
+          "status": "ok",
+          "points": 219,
           "statements": [
             {
               "sql": "SET statement_timeout = '60s'",
@@ -504,22 +546,21 @@
               "rows": 0
             },
             {
-              "sql": "SELECT COALESCE(SUM(pg_largeobject_metadata.oid::text::bigint), 0) AS lo_count, COALESCE((SELECT SUM(length(data)) FROM pg_largeobject), 0) AS lo_total_bytes FROM pg_largeobject_metadata",
-              "rows": 0,
-              "error": "ERROR: permission denied for table pg_largeobject (SQLSTATE 42501)"
+              "sql": "SELECT (SELECT COUNT(*) FROM pg_largeobject_metadata) AS lo_count, pg_table_size('pg_catalog.pg_largeobject'::regclass) AS lo_total_bytes",
+              "rows": 1
             },
             {
               "sql": "SELECT s.subname, r.srrelid::regclass::text AS table_name, r.srsubstate::text, COALESCE(r.srsublsn::text, '') AS sync_lsn FROM pg_subscription_rel r JOIN pg_subscription s ON s.oid = r.srsubid WHERE r.srsubstate \u003c\u003e 'r'",
               "rows": 0
             }
           ],
-          "duration_ms": 50
+          "duration_ms": 44
         },
         {
           "name": "statements_snapshot",
           "path": "primary",
           "status": "ok",
-          "points": 126,
+          "points": 137,
           "statements": [
             {
               "sql": "SHOW server_version_num",
@@ -543,7 +584,7 @@
             },
             {
               "sql": "SELECT s.queryid, s.userid, s.dbid, left(s.query, 8192) AS query, s.calls, s.total_exec_time, s.total_plan_time, s.rows, s.shared_blks_hit, s.shared_blks_read, s.shared_blks_dirtied, s.shared_blks_written, s.local_blks_hit, s.local_blks_read, s.temp_blks_read, s.temp_blks_written, s.blk_read_time, s.blk_write_time, s.wal_records, s.wal_fpi, s.wal_bytes, s.mean_exec_time, s.min_exec_time, s.max_exec_time, s.stddev_exec_time FROM pg_stat_statements s WHERE s.queryid IS NOT NULL",
-              "rows": 126
+              "rows": 137
             },
             {
               "sql": "SELECT oid, datname FROM pg_database",
@@ -551,17 +592,17 @@
             },
             {
               "sql": "SELECT oid, rolname FROM pg_roles",
-              "rows": 13
+              "rows": 14
             }
           ],
-          "duration_ms": 12
+          "duration_ms": 9
         }
       ]
     },
     {
       "label": "pg15",
-      "server_version": "15.19 (Debian 15.19-1.pgdg13+2)",
-      "server_version_num": 150019,
+      "server_version": "15.20 (Debian 15.20-1.pgdg13+1)",
+      "server_version_num": 150020,
       "detected": "15.0",
       "is_recovery": false,
       "collectors": [
@@ -580,7 +621,7 @@
               "rows": 1
             }
           ],
-          "duration_ms": 4
+          "duration_ms": 2
         },
         {
           "name": "cache",
@@ -606,7 +647,7 @@
               "rows": 0
             }
           ],
-          "duration_ms": 2
+          "duration_ms": 1
         },
         {
           "name": "lock_tree",
@@ -635,7 +676,7 @@
               "rows": 0
             }
           ],
-          "duration_ms": 2
+          "duration_ms": 3
         },
         {
           "name": "replication_status",
@@ -648,7 +689,7 @@
               "rows": 0
             }
           ],
-          "duration_ms": 2
+          "duration_ms": 1
         },
         {
           "name": "replication_status",
@@ -661,7 +702,7 @@
               "rows": 0
             }
           ],
-          "duration_ms": 1
+          "duration_ms": 0
         },
         {
           "name": "replication_lag",
@@ -712,7 +753,7 @@
               "rows": 1
             }
           ],
-          "duration_ms": 4
+          "duration_ms": 3
         },
         {
           "name": "statements_top",
@@ -732,7 +773,7 @@
               "rows": 20
             }
           ],
-          "duration_ms": 3
+          "duration_ms": 2
         },
         {
           "name": "checkpoint",
@@ -758,7 +799,7 @@
               "rows": 0
             }
           ],
-          "duration_ms": 2
+          "duration_ms": 1
         },
         {
           "name": "progress_cluster",
@@ -771,7 +812,7 @@
               "rows": 0
             }
           ],
-          "duration_ms": 2
+          "duration_ms": 1
         },
         {
           "name": "progress_analyze",
@@ -784,7 +825,7 @@
               "rows": 0
             }
           ],
-          "duration_ms": 2
+          "duration_ms": 1
         },
         {
           "name": "progress_create_index",
@@ -828,7 +869,7 @@
         {
           "name": "os_sql",
           "path": "primary",
-          "status": "warn",
+          "status": "degraded",
           "points": 0,
           "statements": [
             {
@@ -838,46 +879,14 @@
               ],
               "rows": 0,
               "error": "ERROR: permission denied for function pg_read_file (SQLSTATE 42501)"
-            },
-            {
-              "sql": "SELECT pg_read_file($1)",
-              "args": [
-                "/proc/uptime"
-              ],
-              "rows": 0,
-              "error": "ERROR: permission denied for function pg_read_file (SQLSTATE 42501)"
-            },
-            {
-              "sql": "SELECT pg_read_file($1)",
-              "args": [
-                "/proc/loadavg"
-              ],
-              "rows": 0,
-              "error": "ERROR: permission denied for function pg_read_file (SQLSTATE 42501)"
-            },
-            {
-              "sql": "SELECT pg_read_file($1)",
-              "args": [
-                "/proc/stat"
-              ],
-              "rows": 0,
-              "error": "ERROR: permission denied for function pg_read_file (SQLSTATE 42501)"
-            },
-            {
-              "sql": "SELECT pg_read_file($1)",
-              "args": [
-                "/proc/diskstats"
-              ],
-              "rows": 0,
-              "error": "ERROR: permission denied for function pg_read_file (SQLSTATE 42501)"
             }
           ],
-          "duration_ms": 3
+          "duration_ms": 0
         },
         {
           "name": "server_info",
           "path": "primary",
-          "status": "warn",
+          "status": "degraded",
           "points": 6,
           "statements": [
             {
@@ -899,17 +908,9 @@
               ],
               "rows": 0,
               "error": "ERROR: permission denied for function pg_read_file (SQLSTATE 42501)"
-            },
-            {
-              "sql": "SELECT pg_read_file($1)",
-              "args": [
-                "/etc/os-release"
-              ],
-              "rows": 0,
-              "error": "ERROR: permission denied for function pg_read_file (SQLSTATE 42501)"
             }
           ],
-          "duration_ms": 3
+          "duration_ms": 2
         },
         {
           "name": "database_sizes",
@@ -922,7 +923,7 @@
               "rows": 2
             }
           ],
-          "duration_ms": 2
+          "duration_ms": 1
         },
         {
           "name": "settings",
@@ -956,7 +957,7 @@
               "rows": 1
             }
           ],
-          "duration_ms": 3
+          "duration_ms": 2
         },
         {
           "name": "transactions",
@@ -980,11 +981,89 @@
           "duration_ms": 0
         },
         {
+          "name": "os_sql",
+          "path": "grants",
+          "status": "ok",
+          "points": 9,
+          "statements": [
+            {
+              "sql": "SELECT pg_read_file($1)",
+              "args": [
+                "/proc/meminfo"
+              ],
+              "rows": 1
+            },
+            {
+              "sql": "SELECT pg_read_file($1)",
+              "args": [
+                "/proc/uptime"
+              ],
+              "rows": 1
+            },
+            {
+              "sql": "SELECT pg_read_file($1)",
+              "args": [
+                "/proc/loadavg"
+              ],
+              "rows": 1
+            },
+            {
+              "sql": "SELECT pg_read_file($1)",
+              "args": [
+                "/proc/stat"
+              ],
+              "rows": 1
+            },
+            {
+              "sql": "SELECT pg_read_file($1)",
+              "args": [
+                "/proc/diskstats"
+              ],
+              "rows": 1
+            }
+          ],
+          "duration_ms": 1
+        },
+        {
+          "name": "server_info",
+          "path": "grants",
+          "status": "ok",
+          "points": 8,
+          "statements": [
+            {
+              "sql": "SELECT extract(epoch FROM pg_postmaster_start_time())::bigint",
+              "rows": 1
+            },
+            {
+              "sql": "SELECT COALESCE(max(age(datfrozenxid))::float / 2147483647 * 100, 0) FROM pg_database WHERE datallowconn",
+              "rows": 1
+            },
+            {
+              "sql": "SELECT COALESCE(max(mxid_age(datminmxid))::float8 / (2147483648)::float8 * 100, 0) FROM pg_database WHERE datallowconn",
+              "rows": 1
+            },
+            {
+              "sql": "SELECT pg_read_file($1)",
+              "args": [
+                "/etc/hostname"
+              ],
+              "rows": 1
+            },
+            {
+              "sql": "SELECT pg_read_file($1)",
+              "args": [
+                "/etc/os-release"
+              ],
+              "rows": 1
+            }
+          ],
+          "duration_ms": 2
+        },
+        {
           "name": "database",
           "path": "primary",
-          "status": "fail",
-          "error": "1 sub-collectors failed (first: large_object_sizes scan: ERROR: permission denied for table pg_largeobject (SQLSTATE 42501))",
-          "points": 209,
+          "status": "ok",
+          "points": 219,
           "statements": [
             {
               "sql": "SET statement_timeout = '60s'",
@@ -1020,7 +1099,7 @@
             },
             {
               "sql": "WITH constants AS ( SELECT current_setting('block_size')::numeric AS bs, 23 AS hdr, 4 AS ma ), bloat_info AS ( SELECT schemaname, tablename, reltuples, relpages, otta, ROUND((CASE WHEN otta=0 THEN 0.0 ELSE sml.relpages::float/otta END)::numeric,1) AS tbloat, GREATEST(relpages::bigint - otta, 0) AS wastedpages, GREATEST(bs*(relpages::bigint-otta),0) AS wastedbytes, iname, ituples, ipages, iotta, ROUND((CASE WHEN iotta=0 OR ipages=0 THEN 0.0 ELSE ipages::float/iotta END)::numeric,1) AS ibloat, GREATEST(ipages::bigint-iotta,0) AS wastedipages, GREATEST(bs*(ipages::bigint-iotta),0) AS wastedibytes FROM ( SELECT schemaname, tablename, cc.reltuples, cc.relpages, rs.bs, CEIL((cc.reltuples*((datahdr+ma- (CASE WHEN datahdr%ma=0 THEN ma ELSE datahdr%ma END))+nullhdr2+4))/(bs-20::float)) AS otta, c2.relname AS iname, c2.reltuples AS ituples, c2.relpages AS ipages, CEIL((c2.reltuples*(datahdr-12))/(bs-20::float)) AS iotta FROM ( SELECT ma, bs, schemaname, tablename, (datawidth+(hdr+ma-(CASE WHEN hdr%ma=0 THEN ma ELSE hdr%ma END)))::numeric AS datahdr, (maxfracsum*(nullhdr+ma-(CASE WHEN nullhdr%ma=0 THEN ma ELSE nullhdr%ma END))) AS nullhdr2 FROM ( SELECT schemaname, tablename, hdr, ma, bs, SUM((1-null_frac)*avg_width) AS datawidth, MAX(null_frac) AS maxfracsum, hdr+(1+(COUNT(CASE WHEN null_frac\u003e0 THEN 1 END)*8)/bitlength) AS nullhdr FROM pg_stats CROSS JOIN constants LEFT JOIN (SELECT 8 AS bitlength) bl ON true GROUP BY 1,2,3,4,5,bitlength ) AS foo ) AS rs JOIN pg_class cc ON cc.relname=rs.tablename JOIN pg_namespace nn ON cc.relnamespace=nn.oid AND nn.nspname=rs.schemaname AND nn.nspname\u003c\u003e'information_schema' LEFT JOIN pg_index i ON indrelid=cc.oid LEFT JOIN pg_class c2 ON c2.oid=i.indexrelid ) AS sml ) SELECT schemaname, tablename, wastedbytes, tbloat, iname, wastedibytes, ibloat FROM bloat_info WHERE tbloat \u003e 1.5 OR ibloat \u003e 1.5 ORDER BY wastedbytes DESC NULLS LAST LIMIT 100",
-              "rows": 33
+              "rows": 35
             },
             {
               "sql": "SELECT relname, pg_total_relation_size(oid) AS total_bytes FROM pg_class WHERE relnamespace = 'pg_catalog'::regnamespace AND relkind = 'r' ORDER BY total_bytes DESC LIMIT 20",
@@ -1055,22 +1134,21 @@
               "rows": 0
             },
             {
-              "sql": "SELECT COALESCE(SUM(pg_largeobject_metadata.oid::text::bigint), 0) AS lo_count, COALESCE((SELECT SUM(length(data)) FROM pg_largeobject), 0) AS lo_total_bytes FROM pg_largeobject_metadata",
-              "rows": 0,
-              "error": "ERROR: permission denied for table pg_largeobject (SQLSTATE 42501)"
+              "sql": "SELECT (SELECT COUNT(*) FROM pg_largeobject_metadata) AS lo_count, pg_table_size('pg_catalog.pg_largeobject'::regclass) AS lo_total_bytes",
+              "rows": 1
             },
             {
               "sql": "SELECT s.subname, r.srrelid::regclass::text AS table_name, r.srsubstate::text, COALESCE(r.srsublsn::text, '') AS sync_lsn FROM pg_subscription_rel r JOIN pg_subscription s ON s.oid = r.srsubid WHERE r.srsubstate \u003c\u003e 'r'",
               "rows": 0
             }
           ],
-          "duration_ms": 39
+          "duration_ms": 34
         },
         {
           "name": "statements_snapshot",
           "path": "primary",
           "status": "ok",
-          "points": 129,
+          "points": 139,
           "statements": [
             {
               "sql": "SHOW server_version_num",
@@ -1094,7 +1172,7 @@
             },
             {
               "sql": "SELECT s.queryid, s.userid, s.dbid, left(s.query, 8192) AS query, s.calls, s.total_exec_time, s.total_plan_time, s.rows, s.shared_blks_hit, s.shared_blks_read, s.shared_blks_dirtied, s.shared_blks_written, s.local_blks_hit, s.local_blks_read, s.temp_blks_read, s.temp_blks_written, s.blk_read_time, s.blk_write_time, s.wal_records, s.wal_fpi, s.wal_bytes, s.mean_exec_time, s.min_exec_time, s.max_exec_time, s.stddev_exec_time FROM pg_stat_statements s WHERE s.queryid IS NOT NULL",
-              "rows": 129
+              "rows": 139
             },
             {
               "sql": "SELECT oid, datname FROM pg_database",
@@ -1102,17 +1180,17 @@
             },
             {
               "sql": "SELECT oid, rolname FROM pg_roles",
-              "rows": 14
+              "rows": 15
             }
           ],
-          "duration_ms": 10
+          "duration_ms": 8
         }
       ]
     },
     {
       "label": "pg16",
-      "server_version": "16.15 (Debian 16.15-1.pgdg13+2)",
-      "server_version_num": 160015,
+      "server_version": "16.16 (Debian 16.16-1.pgdg13+1)",
+      "server_version_num": 160016,
       "detected": "16.0",
       "is_recovery": false,
       "collectors": [
@@ -1131,7 +1209,7 @@
               "rows": 1
             }
           ],
-          "duration_ms": 3
+          "duration_ms": 5
         },
         {
           "name": "cache",
@@ -1157,7 +1235,7 @@
               "rows": 0
             }
           ],
-          "duration_ms": 2
+          "duration_ms": 3
         },
         {
           "name": "lock_tree",
@@ -1170,7 +1248,7 @@
               "rows": 0
             }
           ],
-          "duration_ms": 2
+          "duration_ms": 1
         },
         {
           "name": "long_transactions",
@@ -1263,7 +1341,7 @@
               "rows": 1
             }
           ],
-          "duration_ms": 5
+          "duration_ms": 4
         },
         {
           "name": "statements_top",
@@ -1283,7 +1361,7 @@
               "rows": 20
             }
           ],
-          "duration_ms": 2
+          "duration_ms": 3
         },
         {
           "name": "checkpoint",
@@ -1309,7 +1387,7 @@
               "rows": 0
             }
           ],
-          "duration_ms": 2
+          "duration_ms": 3
         },
         {
           "name": "progress_cluster",
@@ -1348,7 +1426,7 @@
               "rows": 0
             }
           ],
-          "duration_ms": 2
+          "duration_ms": 3
         },
         {
           "name": "progress_basebackup",
@@ -1379,7 +1457,7 @@
         {
           "name": "os_sql",
           "path": "primary",
-          "status": "warn",
+          "status": "degraded",
           "points": 0,
           "statements": [
             {
@@ -1389,46 +1467,14 @@
               ],
               "rows": 0,
               "error": "ERROR: permission denied for function pg_read_file (SQLSTATE 42501)"
-            },
-            {
-              "sql": "SELECT pg_read_file($1)",
-              "args": [
-                "/proc/uptime"
-              ],
-              "rows": 0,
-              "error": "ERROR: permission denied for function pg_read_file (SQLSTATE 42501)"
-            },
-            {
-              "sql": "SELECT pg_read_file($1)",
-              "args": [
-                "/proc/loadavg"
-              ],
-              "rows": 0,
-              "error": "ERROR: permission denied for function pg_read_file (SQLSTATE 42501)"
-            },
-            {
-              "sql": "SELECT pg_read_file($1)",
-              "args": [
-                "/proc/stat"
-              ],
-              "rows": 0,
-              "error": "ERROR: permission denied for function pg_read_file (SQLSTATE 42501)"
-            },
-            {
-              "sql": "SELECT pg_read_file($1)",
-              "args": [
-                "/proc/diskstats"
-              ],
-              "rows": 0,
-              "error": "ERROR: permission denied for function pg_read_file (SQLSTATE 42501)"
             }
           ],
-          "duration_ms": 4
+          "duration_ms": 1
         },
         {
           "name": "server_info",
           "path": "primary",
-          "status": "warn",
+          "status": "degraded",
           "points": 6,
           "statements": [
             {
@@ -1447,14 +1493,6 @@
               "sql": "SELECT pg_read_file($1)",
               "args": [
                 "/etc/hostname"
-              ],
-              "rows": 0,
-              "error": "ERROR: permission denied for function pg_read_file (SQLSTATE 42501)"
-            },
-            {
-              "sql": "SELECT pg_read_file($1)",
-              "args": [
-                "/etc/os-release"
               ],
               "rows": 0,
               "error": "ERROR: permission denied for function pg_read_file (SQLSTATE 42501)"
@@ -1536,11 +1574,89 @@
           "duration_ms": 1
         },
         {
+          "name": "os_sql",
+          "path": "grants",
+          "status": "ok",
+          "points": 9,
+          "statements": [
+            {
+              "sql": "SELECT pg_read_file($1)",
+              "args": [
+                "/proc/meminfo"
+              ],
+              "rows": 1
+            },
+            {
+              "sql": "SELECT pg_read_file($1)",
+              "args": [
+                "/proc/uptime"
+              ],
+              "rows": 1
+            },
+            {
+              "sql": "SELECT pg_read_file($1)",
+              "args": [
+                "/proc/loadavg"
+              ],
+              "rows": 1
+            },
+            {
+              "sql": "SELECT pg_read_file($1)",
+              "args": [
+                "/proc/stat"
+              ],
+              "rows": 1
+            },
+            {
+              "sql": "SELECT pg_read_file($1)",
+              "args": [
+                "/proc/diskstats"
+              ],
+              "rows": 1
+            }
+          ],
+          "duration_ms": 2
+        },
+        {
+          "name": "server_info",
+          "path": "grants",
+          "status": "ok",
+          "points": 8,
+          "statements": [
+            {
+              "sql": "SELECT extract(epoch FROM pg_postmaster_start_time())::bigint",
+              "rows": 1
+            },
+            {
+              "sql": "SELECT COALESCE(max(age(datfrozenxid))::float / 2147483647 * 100, 0) FROM pg_database WHERE datallowconn",
+              "rows": 1
+            },
+            {
+              "sql": "SELECT COALESCE(max(mxid_age(datminmxid))::float8 / (2147483648)::float8 * 100, 0) FROM pg_database WHERE datallowconn",
+              "rows": 1
+            },
+            {
+              "sql": "SELECT pg_read_file($1)",
+              "args": [
+                "/etc/hostname"
+              ],
+              "rows": 1
+            },
+            {
+              "sql": "SELECT pg_read_file($1)",
+              "args": [
+                "/etc/os-release"
+              ],
+              "rows": 1
+            }
+          ],
+          "duration_ms": 5
+        },
+        {
           "name": "database",
           "path": "primary",
-          "status": "fail",
-          "error": "1 sub-collectors failed (first: large_object_sizes scan: ERROR: permission denied for table pg_largeobject (SQLSTATE 42501))",
-          "points": 217,
+          "status": "ok",
+          "points": 227,
           "statements": [
             {
               "sql": "SET statement_timeout = '60s'",
@@ -1576,7 +1692,7 @@
             },
             {
               "sql": "WITH constants AS ( SELECT current_setting('block_size')::numeric AS bs, 23 AS hdr, 4 AS ma ), bloat_info AS ( SELECT schemaname, tablename, reltuples, relpages, otta, ROUND((CASE WHEN otta=0 THEN 0.0 ELSE sml.relpages::float/otta END)::numeric,1) AS tbloat, GREATEST(relpages::bigint - otta, 0) AS wastedpages, GREATEST(bs*(relpages::bigint-otta),0) AS wastedbytes, iname, ituples, ipages, iotta, ROUND((CASE WHEN iotta=0 OR ipages=0 THEN 0.0 ELSE ipages::float/iotta END)::numeric,1) AS ibloat, GREATEST(ipages::bigint-iotta,0) AS wastedipages, GREATEST(bs*(ipages::bigint-iotta),0) AS wastedibytes FROM ( SELECT schemaname, tablename, cc.reltuples, cc.relpages, rs.bs, CEIL((cc.reltuples*((datahdr+ma- (CASE WHEN datahdr%ma=0 THEN ma ELSE datahdr%ma END))+nullhdr2+4))/(bs-20::float)) AS otta, c2.relname AS iname, c2.reltuples AS ituples, c2.relpages AS ipages, CEIL((c2.reltuples*(datahdr-12))/(bs-20::float)) AS iotta FROM ( SELECT ma, bs, schemaname, tablename, (datawidth+(hdr+ma-(CASE WHEN hdr%ma=0 THEN ma ELSE hdr%ma END)))::numeric AS datahdr, (maxfracsum*(nullhdr+ma-(CASE WHEN nullhdr%ma=0 THEN ma ELSE nullhdr%ma END))) AS nullhdr2 FROM ( SELECT schemaname, tablename, hdr, ma, bs, SUM((1-null_frac)*avg_width) AS datawidth, MAX(null_frac) AS maxfracsum, hdr+(1+(COUNT(CASE WHEN null_frac\u003e0 THEN 1 END)*8)/bitlength) AS nullhdr FROM pg_stats CROSS JOIN constants LEFT JOIN (SELECT 8 AS bitlength) bl ON true GROUP BY 1,2,3,4,5,bitlength ) AS foo ) AS rs JOIN pg_class cc ON cc.relname=rs.tablename JOIN pg_namespace nn ON cc.relnamespace=nn.oid AND nn.nspname=rs.schemaname AND nn.nspname\u003c\u003e'information_schema' LEFT JOIN pg_index i ON indrelid=cc.oid LEFT JOIN pg_class c2 ON c2.oid=i.indexrelid ) AS sml ) SELECT schemaname, tablename, wastedbytes, tbloat, iname, wastedibytes, ibloat FROM bloat_info WHERE tbloat \u003e 1.5 OR ibloat \u003e 1.5 ORDER BY wastedbytes DESC NULLS LAST LIMIT 100",
-              "rows": 35
+              "rows": 37
             },
             {
               "sql": "SELECT relname, pg_total_relation_size(oid) AS total_bytes FROM pg_class WHERE relnamespace = 'pg_catalog'::regnamespace AND relkind = 'r' ORDER BY total_bytes DESC LIMIT 20",
@@ -1611,22 +1727,21 @@
               "rows": 0
             },
             {
-              "sql": "SELECT COALESCE(SUM(pg_largeobject_metadata.oid::text::bigint), 0) AS lo_count, COALESCE((SELECT SUM(length(data)) FROM pg_largeobject), 0) AS lo_total_bytes FROM pg_largeobject_metadata",
-              "rows": 0,
-              "error": "ERROR: permission denied for table pg_largeobject (SQLSTATE 42501)"
+              "sql": "SELECT (SELECT COUNT(*) FROM pg_largeobject_metadata) AS lo_count, pg_table_size('pg_catalog.pg_largeobject'::regclass) AS lo_total_bytes",
+              "rows": 1
             },
             {
               "sql": "SELECT s.subname, r.srrelid::regclass::text AS table_name, r.srsubstate::text, COALESCE(r.srsublsn::text, '') AS sync_lsn FROM pg_subscription_rel r JOIN pg_subscription s ON s.oid = r.srsubid WHERE r.srsubstate \u003c\u003e 'r'",
               "rows": 0
             }
           ],
-          "duration_ms": 38
+          "duration_ms": 41
         },
         {
           "name": "statements_snapshot",
           "path": "primary",
           "status": "ok",
-          "points": 124,
+          "points": 134,
           "statements": [
             {
               "sql": "SHOW server_version_num",
@@ -1650,7 +1765,7 @@
             },
             {
               "sql": "SELECT s.queryid, s.userid, s.dbid, left(s.query, 8192) AS query, s.calls, s.total_exec_time, s.total_plan_time, s.rows, s.shared_blks_hit, s.shared_blks_read, s.shared_blks_dirtied, s.shared_blks_written, s.local_blks_hit, s.local_blks_read, s.temp_blks_read, s.temp_blks_written, s.blk_read_time, s.blk_write_time, s.wal_records, s.wal_fpi, s.wal_bytes, s.mean_exec_time, s.min_exec_time, s.max_exec_time, s.stddev_exec_time FROM pg_stat_statements s WHERE s.queryid IS NOT NULL",
-              "rows": 124
+              "rows": 134
             },
             {
               "sql": "SELECT oid, datname FROM pg_database",
@@ -1658,17 +1773,17 @@
             },
             {
               "sql": "SELECT oid, rolname FROM pg_roles",
-              "rows": 16
+              "rows": 17
             }
           ],
-          "duration_ms": 9
+          "duration_ms": 10
         }
       ]
     },
     {
       "label": "pg17",
-      "server_version": "17.11 (Debian 17.11-1.pgdg13+2)",
-      "server_version_num": 170011,
+      "server_version": "17.12 (Debian 17.12-1.pgdg13+1)",
+      "server_version_num": 170012,
       "detected": "17.0",
       "is_recovery": false,
       "collectors": [
@@ -1726,7 +1841,7 @@
               "rows": 0
             }
           ],
-          "duration_ms": 1
+          "duration_ms": 2
         },
         {
           "name": "long_transactions",
@@ -1755,7 +1870,7 @@
               "rows": 0
             }
           ],
-          "duration_ms": 3
+          "duration_ms": 2
         },
         {
           "name": "replication_status",
@@ -1865,7 +1980,7 @@
               "rows": 0
             }
           ],
-          "duration_ms": 2
+          "duration_ms": 3
         },
         {
           "name": "progress_cluster",
@@ -1930,12 +2045,12 @@
               "rows": 0
             }
           ],
-          "duration_ms": 2
+          "duration_ms": 3
         },
         {
           "name": "os_sql",
           "path": "primary",
-          "status": "warn",
+          "status": "degraded",
           "points": 0,
           "statements": [
             {
@@ -1945,46 +2060,14 @@
               ],
               "rows": 0,
               "error": "ERROR: permission denied for function pg_read_file (SQLSTATE 42501)"
-            },
-            {
-              "sql": "SELECT pg_read_file($1)",
-              "args": [
-                "/proc/uptime"
-              ],
-              "rows": 0,
-              "error": "ERROR: permission denied for function pg_read_file (SQLSTATE 42501)"
-            },
-            {
-              "sql": "SELECT pg_read_file($1)",
-              "args": [
-                "/proc/loadavg"
-              ],
-              "rows": 0,
-              "error": "ERROR: permission denied for function pg_read_file (SQLSTATE 42501)"
-            },
-            {
-              "sql": "SELECT pg_read_file($1)",
-              "args": [
-                "/proc/stat"
-              ],
-              "rows": 0,
-              "error": "ERROR: permission denied for function pg_read_file (SQLSTATE 42501)"
-            },
-            {
-              "sql": "SELECT pg_read_file($1)",
-              "args": [
-                "/proc/diskstats"
-              ],
-              "rows": 0,
-              "error": "ERROR: permission denied for function pg_read_file (SQLSTATE 42501)"
             }
           ],
-          "duration_ms": 4
+          "duration_ms": 0
         },
         {
           "name": "server_info",
           "path": "primary",
-          "status": "warn",
+          "status": "degraded",
           "points": 6,
           "statements": [
             {
@@ -2003,14 +2086,6 @@
               "sql": "SELECT pg_read_file($1)",
               "args": [
                 "/etc/hostname"
-              ],
-              "rows": 0,
-              "error": "ERROR: permission denied for function pg_read_file (SQLSTATE 42501)"
-            },
-            {
-              "sql": "SELECT pg_read_file($1)",
-              "args": [
-                "/etc/os-release"
               ],
               "rows": 0,
               "error": "ERROR: permission denied for function pg_read_file (SQLSTATE 42501)"
@@ -2089,14 +2164,92 @@
               "rows": 35
             }
           ],
+          "duration_ms": 0
+        },
+        {
+          "name": "os_sql",
+          "path": "grants",
+          "status": "ok",
+          "points": 9,
+          "statements": [
+            {
+              "sql": "SELECT pg_read_file($1)",
+              "args": [
+                "/proc/meminfo"
+              ],
+              "rows": 1
+            },
+            {
+              "sql": "SELECT pg_read_file($1)",
+              "args": [
+                "/proc/uptime"
+              ],
+              "rows": 1
+            },
+            {
+              "sql": "SELECT pg_read_file($1)",
+              "args": [
+                "/proc/loadavg"
+              ],
+              "rows": 1
+            },
+            {
+              "sql": "SELECT pg_read_file($1)",
+              "args": [
+                "/proc/stat"
+              ],
+              "rows": 1
+            },
+            {
+              "sql": "SELECT pg_read_file($1)",
+              "args": [
+                "/proc/diskstats"
+              ],
+              "rows": 1
+            }
+          ],
+          "duration_ms": 1
+        },
+        {
+          "name": "server_info",
+          "path": "grants",
+          "status": "ok",
+          "points": 8,
+          "statements": [
+            {
+              "sql": "SELECT extract(epoch FROM pg_postmaster_start_time())::bigint",
+              "rows": 1
+            },
+            {
+              "sql": "SELECT COALESCE(max(age(datfrozenxid))::float / 2147483647 * 100, 0) FROM pg_database WHERE datallowconn",
+              "rows": 1
+            },
+            {
+              "sql": "SELECT COALESCE(max(mxid_age(datminmxid))::float8 / (2147483648)::float8 * 100, 0) FROM pg_database WHERE datallowconn",
+              "rows": 1
+            },
+            {
+              "sql": "SELECT pg_read_file($1)",
+              "args": [
+                "/etc/hostname"
+              ],
+              "rows": 1
+            },
+            {
+              "sql": "SELECT pg_read_file($1)",
+              "args": [
+                "/etc/os-release"
+              ],
+              "rows": 1
+            }
+          ],
           "duration_ms": 3
         },
         {
           "name": "database",
           "path": "primary",
-          "status": "fail",
-          "error": "1 sub-collectors failed (first: large_object_sizes scan: ERROR: permission denied for table pg_largeobject (SQLSTATE 42501))",
-          "points": 217,
+          "status": "ok",
+          "points": 227,
           "statements": [
             {
               "sql": "SET statement_timeout = '60s'",
@@ -2132,7 +2285,7 @@
             },
             {
               "sql": "WITH constants AS ( SELECT current_setting('block_size')::numeric AS bs, 23 AS hdr, 4 AS ma ), bloat_info AS ( SELECT schemaname, tablename, reltuples, relpages, otta, ROUND((CASE WHEN otta=0 THEN 0.0 ELSE sml.relpages::float/otta END)::numeric,1) AS tbloat, GREATEST(relpages::bigint - otta, 0) AS wastedpages, GREATEST(bs*(relpages::bigint-otta),0) AS wastedbytes, iname, ituples, ipages, iotta, ROUND((CASE WHEN iotta=0 OR ipages=0 THEN 0.0 ELSE ipages::float/iotta END)::numeric,1) AS ibloat, GREATEST(ipages::bigint-iotta,0) AS wastedipages, GREATEST(bs*(ipages::bigint-iotta),0) AS wastedibytes FROM ( SELECT schemaname, tablename, cc.reltuples, cc.relpages, rs.bs, CEIL((cc.reltuples*((datahdr+ma- (CASE WHEN datahdr%ma=0 THEN ma ELSE datahdr%ma END))+nullhdr2+4))/(bs-20::float)) AS otta, c2.relname AS iname, c2.reltuples AS ituples, c2.relpages AS ipages, CEIL((c2.reltuples*(datahdr-12))/(bs-20::float)) AS iotta FROM ( SELECT ma, bs, schemaname, tablename, (datawidth+(hdr+ma-(CASE WHEN hdr%ma=0 THEN ma ELSE hdr%ma END)))::numeric AS datahdr, (maxfracsum*(nullhdr+ma-(CASE WHEN nullhdr%ma=0 THEN ma ELSE nullhdr%ma END))) AS nullhdr2 FROM ( SELECT schemaname, tablename, hdr, ma, bs, SUM((1-null_frac)*avg_width) AS datawidth, MAX(null_frac) AS maxfracsum, hdr+(1+(COUNT(CASE WHEN null_frac\u003e0 THEN 1 END)*8)/bitlength) AS nullhdr FROM pg_stats CROSS JOIN constants LEFT JOIN (SELECT 8 AS bitlength) bl ON true GROUP BY 1,2,3,4,5,bitlength ) AS foo ) AS rs JOIN pg_class cc ON cc.relname=rs.tablename JOIN pg_namespace nn ON cc.relnamespace=nn.oid AND nn.nspname=rs.schemaname AND nn.nspname\u003c\u003e'information_schema' LEFT JOIN pg_index i ON indrelid=cc.oid LEFT JOIN pg_class c2 ON c2.oid=i.indexrelid ) AS sml ) SELECT schemaname, tablename, wastedbytes, tbloat, iname, wastedibytes, ibloat FROM bloat_info WHERE tbloat \u003e 1.5 OR ibloat \u003e 1.5 ORDER BY wastedbytes DESC NULLS LAST LIMIT 100",
-              "rows": 35
+              "rows": 37
             },
             {
               "sql": "SELECT relname, pg_total_relation_size(oid) AS total_bytes FROM pg_class WHERE relnamespace = 'pg_catalog'::regnamespace AND relkind = 'r' ORDER BY total_bytes DESC LIMIT 20",
@@ -2167,22 +2320,21 @@
               "rows": 0
             },
             {
-              "sql": "SELECT COALESCE(SUM(pg_largeobject_metadata.oid::text::bigint), 0) AS lo_count, COALESCE((SELECT SUM(length(data)) FROM pg_largeobject), 0) AS lo_total_bytes FROM pg_largeobject_metadata",
-              "rows": 0,
-              "error": "ERROR: permission denied for table pg_largeobject (SQLSTATE 42501)"
+              "sql": "SELECT (SELECT COUNT(*) FROM pg_largeobject_metadata) AS lo_count, pg_table_size('pg_catalog.pg_largeobject'::regclass) AS lo_total_bytes",
+              "rows": 1
             },
             {
               "sql": "SELECT s.subname, r.srrelid::regclass::text AS table_name, r.srsubstate::text, COALESCE(r.srsublsn::text, '') AS sync_lsn FROM pg_subscription_rel r JOIN pg_subscription s ON s.oid = r.srsubid WHERE r.srsubstate \u003c\u003e 'r'",
               "rows": 0
             }
           ],
-          "duration_ms": 41
+          "duration_ms": 43
         },
         {
           "name": "statements_snapshot",
           "path": "primary",
           "status": "ok",
-          "points": 132,
+          "points": 142,
           "statements": [
             {
               "sql": "SHOW server_version_num",
@@ -2206,7 +2358,7 @@
             },
             {
               "sql": "SELECT s.queryid, s.userid, s.dbid, left(s.query, 8192) AS query, s.calls, s.total_exec_time, s.total_plan_time, s.rows, s.shared_blks_hit, s.shared_blks_read, s.shared_blks_dirtied, s.shared_blks_written, s.local_blks_hit, s.local_blks_read, s.temp_blks_read, s.temp_blks_written, s.shared_blk_read_time + s.local_blk_read_time AS blk_read_time, s.shared_blk_write_time + s.local_blk_write_time AS blk_write_time, s.wal_records, s.wal_fpi, s.wal_bytes, s.mean_exec_time, s.min_exec_time, s.max_exec_time, s.stddev_exec_time FROM pg_stat_statements s WHERE s.queryid IS NOT NULL",
-              "rows": 132
+              "rows": 142
             },
             {
               "sql": "SELECT oid, datname FROM pg_database",
@@ -2214,17 +2366,17 @@
             },
             {
               "sql": "SELECT oid, rolname FROM pg_roles",
-              "rows": 17
+              "rows": 18
             }
           ],
-          "duration_ms": 14
+          "duration_ms": 8
         }
       ]
     },
     {
       "label": "pg18",
-      "server_version": "18.6 (Debian 18.6-1.pgdg13+2)",
-      "server_version_num": 180006,
+      "server_version": "18.7 (Debian 18.7-1.pgdg13+5)",
+      "server_version_num": 180007,
       "detected": "18.0",
       "is_recovery": false,
       "collectors": [
@@ -2256,7 +2408,7 @@
               "rows": 1
             }
           ],
-          "duration_ms": 1
+          "duration_ms": 2
         },
         {
           "name": "wait_events",
@@ -2269,7 +2421,7 @@
               "rows": 0
             }
           ],
-          "duration_ms": 2
+          "duration_ms": 3
         },
         {
           "name": "lock_tree",
@@ -2350,7 +2502,7 @@
               "rows": 2
             }
           ],
-          "duration_ms": 1
+          "duration_ms": 2
         },
         {
           "name": "statements_config",
@@ -2375,7 +2527,7 @@
               "rows": 1
             }
           ],
-          "duration_ms": 5
+          "duration_ms": 6
         },
         {
           "name": "statements_top",
@@ -2395,7 +2547,7 @@
               "rows": 20
             }
           ],
-          "duration_ms": 3
+          "duration_ms": 4
         },
         {
           "name": "checkpoint",
@@ -2434,7 +2586,7 @@
               "rows": 0
             }
           ],
-          "duration_ms": 3
+          "duration_ms": 2
         },
         {
           "name": "progress_analyze",
@@ -2447,7 +2599,7 @@
               "rows": 0
             }
           ],
-          "duration_ms": 2
+          "duration_ms": 3
         },
         {
           "name": "progress_create_index",
@@ -2491,7 +2643,7 @@
         {
           "name": "os_sql",
           "path": "primary",
-          "status": "warn",
+          "status": "degraded",
           "points": 0,
           "statements": [
             {
@@ -2501,46 +2653,14 @@
               ],
               "rows": 0,
               "error": "ERROR: permission denied for function pg_read_file (SQLSTATE 42501)"
-            },
-            {
-              "sql": "SELECT pg_read_file($1)",
-              "args": [
-                "/proc/uptime"
-              ],
-              "rows": 0,
-              "error": "ERROR: permission denied for function pg_read_file (SQLSTATE 42501)"
-            },
-            {
-              "sql": "SELECT pg_read_file($1)",
-              "args": [
-                "/proc/loadavg"
-              ],
-              "rows": 0,
-              "error": "ERROR: permission denied for function pg_read_file (SQLSTATE 42501)"
-            },
-            {
-              "sql": "SELECT pg_read_file($1)",
-              "args": [
-                "/proc/stat"
-              ],
-              "rows": 0,
-              "error": "ERROR: permission denied for function pg_read_file (SQLSTATE 42501)"
-            },
-            {
-              "sql": "SELECT pg_read_file($1)",
-              "args": [
-                "/proc/diskstats"
-              ],
-              "rows": 0,
-              "error": "ERROR: permission denied for function pg_read_file (SQLSTATE 42501)"
             }
           ],
-          "duration_ms": 4
+          "duration_ms": 1
         },
         {
           "name": "server_info",
           "path": "primary",
-          "status": "warn",
+          "status": "degraded",
           "points": 6,
           "statements": [
             {
@@ -2562,14 +2682,6 @@
               ],
               "rows": 0,
               "error": "ERROR: permission denied for function pg_read_file (SQLSTATE 42501)"
-            },
-            {
-              "sql": "SELECT pg_read_file($1)",
-              "args": [
-                "/etc/os-release"
-              ],
-              "rows": 0,
-              "error": "ERROR: permission denied for function pg_read_file (SQLSTATE 42501)"
             }
           ],
           "duration_ms": 3
@@ -2585,7 +2697,7 @@
               "rows": 2
             }
           ],
-          "duration_ms": 1
+          "duration_ms": 2
         },
         {
           "name": "settings",
@@ -2598,7 +2710,7 @@
               "rows": 4
             }
           ],
-          "duration_ms": 1
+          "duration_ms": 2
         },
         {
           "name": "extensions",
@@ -2632,7 +2744,7 @@
               "rows": 2
             }
           ],
-          "duration_ms": 1
+          "duration_ms": 2
         },
         {
           "name": "io_stats",
@@ -2645,14 +2757,92 @@
               "rows": 79
             }
           ],
+          "duration_ms": 1
+        },
+        {
+          "name": "os_sql",
+          "path": "grants",
+          "status": "ok",
+          "points": 9,
+          "statements": [
+            {
+              "sql": "SELECT pg_read_file($1)",
+              "args": [
+                "/proc/meminfo"
+              ],
+              "rows": 1
+            },
+            {
+              "sql": "SELECT pg_read_file($1)",
+              "args": [
+                "/proc/uptime"
+              ],
+              "rows": 1
+            },
+            {
+              "sql": "SELECT pg_read_file($1)",
+              "args": [
+                "/proc/loadavg"
+              ],
+              "rows": 1
+            },
+            {
+              "sql": "SELECT pg_read_file($1)",
+              "args": [
+                "/proc/stat"
+              ],
+              "rows": 1
+            },
+            {
+              "sql": "SELECT pg_read_file($1)",
+              "args": [
+                "/proc/diskstats"
+              ],
+              "rows": 1
+            }
+          ],
           "duration_ms": 2
+        },
+        {
+          "name": "server_info",
+          "path": "grants",
+          "status": "ok",
+          "points": 8,
+          "statements": [
+            {
+              "sql": "SELECT extract(epoch FROM pg_postmaster_start_time())::bigint",
+              "rows": 1
+            },
+            {
+              "sql": "SELECT COALESCE(max(age(datfrozenxid))::float / 2147483647 * 100, 0) FROM pg_database WHERE datallowconn",
+              "rows": 1
+            },
+            {
+              "sql": "SELECT COALESCE(max(mxid_age(datminmxid))::float8 / (2147483648)::float8 * 100, 0) FROM pg_database WHERE datallowconn",
+              "rows": 1
+            },
+            {
+              "sql": "SELECT pg_read_file($1)",
+              "args": [
+                "/etc/hostname"
+              ],
+              "rows": 1
+            },
+            {
+              "sql": "SELECT pg_read_file($1)",
+              "args": [
+                "/etc/os-release"
+              ],
+              "rows": 1
+            }
+          ],
+          "duration_ms": 4
         },
         {
           "name": "database",
           "path": "primary",
-          "status": "fail",
-          "error": "1 sub-collectors failed (first: large_object_sizes scan: ERROR: permission denied for table pg_largeobject (SQLSTATE 42501))",
-          "points": 217,
+          "status": "ok",
+          "points": 227,
           "statements": [
             {
               "sql": "SET statement_timeout = '60s'",
@@ -2688,7 +2878,7 @@
             },
             {
               "sql": "WITH constants AS ( SELECT current_setting('block_size')::numeric AS bs, 23 AS hdr, 4 AS ma ), bloat_info AS ( SELECT schemaname, tablename, reltuples, relpages, otta, ROUND((CASE WHEN otta=0 THEN 0.0 ELSE sml.relpages::float/otta END)::numeric,1) AS tbloat, GREATEST(relpages::bigint - otta, 0) AS wastedpages, GREATEST(bs*(relpages::bigint-otta),0) AS wastedbytes, iname, ituples, ipages, iotta, ROUND((CASE WHEN iotta=0 OR ipages=0 THEN 0.0 ELSE ipages::float/iotta END)::numeric,1) AS ibloat, GREATEST(ipages::bigint-iotta,0) AS wastedipages, GREATEST(bs*(ipages::bigint-iotta),0) AS wastedibytes FROM ( SELECT schemaname, tablename, cc.reltuples, cc.relpages, rs.bs, CEIL((cc.reltuples*((datahdr+ma- (CASE WHEN datahdr%ma=0 THEN ma ELSE datahdr%ma END))+nullhdr2+4))/(bs-20::float)) AS otta, c2.relname AS iname, c2.reltuples AS ituples, c2.relpages AS ipages, CEIL((c2.reltuples*(datahdr-12))/(bs-20::float)) AS iotta FROM ( SELECT ma, bs, schemaname, tablename, (datawidth+(hdr+ma-(CASE WHEN hdr%ma=0 THEN ma ELSE hdr%ma END)))::numeric AS datahdr, (maxfracsum*(nullhdr+ma-(CASE WHEN nullhdr%ma=0 THEN ma ELSE nullhdr%ma END))) AS nullhdr2 FROM ( SELECT schemaname, tablename, hdr, ma, bs, SUM((1-null_frac)*avg_width) AS datawidth, MAX(null_frac) AS maxfracsum, hdr+(1+(COUNT(CASE WHEN null_frac\u003e0 THEN 1 END)*8)/bitlength) AS nullhdr FROM pg_stats CROSS JOIN constants LEFT JOIN (SELECT 8 AS bitlength) bl ON true GROUP BY 1,2,3,4,5,bitlength ) AS foo ) AS rs JOIN pg_class cc ON cc.relname=rs.tablename JOIN pg_namespace nn ON cc.relnamespace=nn.oid AND nn.nspname=rs.schemaname AND nn.nspname\u003c\u003e'information_schema' LEFT JOIN pg_index i ON indrelid=cc.oid LEFT JOIN pg_class c2 ON c2.oid=i.indexrelid ) AS sml ) SELECT schemaname, tablename, wastedbytes, tbloat, iname, wastedibytes, ibloat FROM bloat_info WHERE tbloat \u003e 1.5 OR ibloat \u003e 1.5 ORDER BY wastedbytes DESC NULLS LAST LIMIT 100",
-              "rows": 35
+              "rows": 37
             },
             {
               "sql": "SELECT relname, pg_total_relation_size(oid) AS total_bytes FROM pg_class WHERE relnamespace = 'pg_catalog'::regnamespace AND relkind = 'r' ORDER BY total_bytes DESC LIMIT 20",
@@ -2723,22 +2913,21 @@
               "rows": 0
             },
             {
-              "sql": "SELECT COALESCE(SUM(pg_largeobject_metadata.oid::text::bigint), 0) AS lo_count, COALESCE((SELECT SUM(length(data)) FROM pg_largeobject), 0) AS lo_total_bytes FROM pg_largeobject_metadata",
-              "rows": 0,
-              "error": "ERROR: permission denied for table pg_largeobject (SQLSTATE 42501)"
+              "sql": "SELECT (SELECT COUNT(*) FROM pg_largeobject_metadata) AS lo_count, pg_table_size('pg_catalog.pg_largeobject'::regclass) AS lo_total_bytes",
+              "rows": 1
             },
             {
               "sql": "SELECT s.subname, r.srrelid::regclass::text AS table_name, r.srsubstate::text, COALESCE(r.srsublsn::text, '') AS sync_lsn FROM pg_subscription_rel r JOIN pg_subscription s ON s.oid = r.srsubid WHERE r.srsubstate \u003c\u003e 'r'",
               "rows": 0
             }
           ],
-          "duration_ms": 41
+          "duration_ms": 42
         },
         {
           "name": "statements_snapshot",
           "path": "primary",
           "status": "ok",
-          "points": 133,
+          "points": 143,
           "statements": [
             {
               "sql": "SHOW server_version_num",
@@ -2762,7 +2951,7 @@
             },
             {
               "sql": "SELECT s.queryid, s.userid, s.dbid, left(s.query, 8192) AS query, s.calls, s.total_exec_time, s.total_plan_time, s.rows, s.shared_blks_hit, s.shared_blks_read, s.shared_blks_dirtied, s.shared_blks_written, s.local_blks_hit, s.local_blks_read, s.temp_blks_read, s.temp_blks_written, s.shared_blk_read_time + s.local_blk_read_time AS blk_read_time, s.shared_blk_write_time + s.local_blk_write_time AS blk_write_time, s.wal_records, s.wal_fpi, s.wal_bytes, s.mean_exec_time, s.min_exec_time, s.max_exec_time, s.stddev_exec_time FROM pg_stat_statements s WHERE s.queryid IS NOT NULL",
-              "rows": 133
+              "rows": 143
             },
             {
               "sql": "SELECT oid, datname FROM pg_database",
@@ -2770,10 +2959,10 @@
             },
             {
               "sql": "SELECT oid, rolname FROM pg_roles",
-              "rows": 18
+              "rows": 19
             }
           ],
-          "duration_ms": 11
+          "duration_ms": 8
         }
       ]
     }
