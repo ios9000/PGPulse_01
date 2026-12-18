@@ -9,7 +9,7 @@ import (
 
 // Summary counts collector outcomes across all servers.
 type Summary struct {
-	OK, Warn, Fail, Unreachable int
+	OK, Degraded, Warn, Fail, Unreachable int
 }
 
 // Summarize counts outcomes in a report.
@@ -24,6 +24,8 @@ func Summarize(rep Report) Summary {
 			switch c.Status {
 			case StatusOK:
 				s.OK++
+			case StatusDegraded:
+				s.Degraded++
 			case StatusWarn:
 				s.Warn++
 			default:
@@ -35,8 +37,11 @@ func Summarize(rep Report) Summary {
 }
 
 func rowKey(c CollectorResult) string {
-	if c.Path == "standby" {
+	switch c.Path {
+	case PathStandby:
 		return c.Name + " (standby path)"
+	case PathGrants:
+		return c.Name + " (with optional grants)"
 	}
 	return c.Name
 }
@@ -58,6 +63,8 @@ func cell(c CollectorResult) string {
 		return "➖ no SQL"
 	case c.Status == StatusOK:
 		return fmt.Sprintf("✅ ok (%d)", n)
+	case c.Status == StatusDegraded:
+		return fmt.Sprintf("🔒 degraded (%d/%d)", failedCount(c), n)
 	case c.Status == StatusWarn:
 		return fmt.Sprintf("⚠️ warn (%d/%d)", failedCount(c), n)
 	default:
@@ -76,6 +83,9 @@ func mdEscape(s string) string {
 	return strings.ReplaceAll(s, "|", `\|`)
 }
 
+// categoryPrivilege is the category of SQLSTATE 42501 (insufficient_privilege).
+const categoryPrivilege = "privilege"
+
 var sqlstateRe = regexp.MustCompile(`SQLSTATE ([0-9A-Z]{5})`)
 
 // category classifies a statement error by SQLSTATE so privilege problems
@@ -87,7 +97,7 @@ func category(errText string) string {
 	}
 	switch m[1] {
 	case "42501":
-		return "privilege"
+		return categoryPrivilege
 	case "42703", "42P01", "42883", "42704":
 		return "catalog / version"
 	default:
@@ -130,10 +140,13 @@ func RenderMarkdown(rep Report) string {
 	w("the collector's own gating selected — the harness does not re-implement selection.\n")
 	w("The connection role is `pgpulse_monitor`, granted `pg_monitor` only (never superuser).\n\n")
 	w("Legend: ✅ ok (N) — Collect succeeded and all N statements succeeded · ➖ no SQL — the collector\n")
-	w("issues no SQL on this version (version check skipped it) · ⚠️ warn (E/N) — Collect returned no\n")
+	w("issues no SQL on this version (version check skipped it) · 🔒 degraded (E/N) — Collect succeeded\n")
+	w("and the only failures are E permission denials for a documented optional grant (see\n")
+	w("[Optional grants](#optional-grants)) · ⚠️ warn (E/N) — Collect returned no\n")
 	w("error but E of N statements failed and the collector swallowed the error · ❌ fail — Collect\n")
 	w("returned an error. *standby path* rows re-run the collector with `IsRecovery=true` against the\n")
-	w("primary so its replica-only SQL is executed too.\n\n")
+	w("primary so its replica-only SQL is executed too. *with optional grants* rows re-run the collector\n")
+	w("as `%s`, which holds `pg_monitor` plus the optional grants, and must be fully ok.\n\n", GrantsRole)
 	w("Re-generate: `scripts/conformance/run.sh` (see `scripts/conformance/README.md`).\n\n")
 
 	// Servers table.
@@ -201,14 +214,17 @@ func RenderMarkdown(rep Report) string {
 		w("\n")
 	}
 	sum := Summarize(rep)
-	w("\nTotals: %d ok · %d warn · %d fail · %d server(s) not executed.\n\n", sum.OK, sum.Warn, sum.Fail, sum.Unreachable)
+	w("\nTotals: %d ok · %d degraded (documented) · %d warn · %d fail · %d server(s) not executed.\n\n",
+		sum.OK, sum.Degraded, sum.Warn, sum.Fail, sum.Unreachable)
+
+	renderOptionalGrants(w, rep)
 
 	// Failures, grouped by (collector, statement, error) across servers.
 	var groups []*failureGroup
 	gidx := map[string]*failureGroup{}
 	for _, s := range rep.Servers {
 		for _, c := range s.Collectors {
-			if c.Status == StatusOK {
+			if c.Status == StatusOK || c.Status == StatusDegraded {
 				continue
 			}
 			add := func(sql, errText string, args []string) {
@@ -252,7 +268,8 @@ func RenderMarkdown(rep Report) string {
 	} else {
 		w("Distinct failing statements. *Category* is derived from SQLSTATE: `catalog / version` = the\n")
 		w("selected SQL references a column/relation/function that does not exist on that version;\n")
-		w("`privilege` = the statement needs more than `pg_monitor`.\n\n")
+		w("`privilege` = the statement needs more than `pg_monitor` and is not covered by a documented\n")
+		w("optional grant.\n\n")
 		w("| # | Collector | Category | Versions | Error |\n|---|---|---|---|---|\n")
 		for i, g := range groups {
 			w("| F%d | `%s` | %s | %s | `%s` |\n", i+1, g.collector, category(g.errText),
@@ -347,4 +364,85 @@ func RenderMarkdown(rep Report) string {
 		w("\n</details>\n\n")
 	}
 	return b.String()
+}
+
+// renderOptionalGrants lists the collectors that ran degraded on the
+// pg_monitor-only role, the grant that lifts the restriction, and whether the
+// run with that grant was fully ok.
+func renderOptionalGrants(w func(string, ...any), rep Report) {
+	type entry struct {
+		degraded []string          // labels where the pg_monitor-only run was degraded
+		denied   map[string]bool   // distinct "statement — error" seen
+		granted  map[string]string // label -> cell of the run with the grants
+	}
+	entries := map[string]*entry{}
+	get := func(name string) *entry {
+		e, ok := entries[name]
+		if !ok {
+			e = &entry{denied: map[string]bool{}, granted: map[string]string{}}
+			entries[name] = e
+		}
+		return e
+	}
+	for _, s := range rep.Servers {
+		for _, c := range s.Collectors {
+			if _, ok := optionalGrants[c.Name]; !ok {
+				continue
+			}
+			e := get(c.Name)
+			switch {
+			case c.Path == PathGrants:
+				e.granted[s.Label] = cell(c)
+			case c.Status == StatusDegraded:
+				e.degraded = append(e.degraded, s.Label)
+				for _, st := range c.Statements {
+					if st.Error != "" {
+						e.denied["`"+truncate(st.SQL, 80)+"` — `"+mdEscape(st.Error)+"`"] = true
+					}
+				}
+			}
+		}
+	}
+
+	w("## Optional grants\n\n")
+	if len(entries) == 0 {
+		w("No collector with an optional grant was run.\n\n")
+		return
+	}
+	w("These collectors use a privilege beyond `pg_monitor` when the monitoring role has it and do\n")
+	w("without it otherwise. On the `pg_monitor`-only role they must not return an error (🔒 degraded);\n")
+	w("on `%s`, which holds the grant, every statement must succeed.\n\n", GrantsRole)
+	w("| Collector | Grant | Without the grant | Degraded on | With the grant |\n|---|---|---|---|---|\n")
+	names := make([]string, 0, len(entries))
+	for n := range entries {
+		names = append(names, n)
+	}
+	sort.Strings(names)
+	for _, n := range names {
+		e := entries[n]
+		var with []string
+		for _, s := range rep.Servers {
+			if v, ok := e.granted[s.Label]; ok {
+				with = append(with, s.Label+" "+v)
+			}
+		}
+		deg := strings.Join(e.degraded, ", ")
+		if deg == "" {
+			deg = "—"
+		}
+		w("| `%s` | `%s` | %s | %s | %s |\n", n, optionalGrants[n].Grant, optionalGrants[n].Without,
+			deg, strings.Join(with, " · "))
+	}
+	w("\n")
+	for _, n := range names {
+		var ds []string
+		for d := range entries[n].denied {
+			ds = append(ds, d)
+		}
+		sort.Strings(ds)
+		for _, d := range ds {
+			w("- `%s` denied statement: %s\n", n, d)
+		}
+	}
+	w("\n")
 }

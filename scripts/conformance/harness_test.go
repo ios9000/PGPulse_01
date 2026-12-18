@@ -167,3 +167,75 @@ func TestCategory(t *testing.T) {
 		}
 	}
 }
+
+func TestFinishStatusDegraded(t *testing.T) {
+	denied := Statement{SQL: "SELECT pg_read_file($1)",
+		Error: "ERROR: permission denied for function pg_read_file (SQLSTATE 42501)"}
+	other := Statement{SQL: "SELECT x", Error: `ERROR: column "x" does not exist (SQLSTATE 42703)`}
+	ok := Statement{SQL: "SELECT 1", Rows: 1}
+
+	tests := []struct {
+		name  string
+		res   CollectorResult
+		stmts []Statement
+		want  string
+	}{
+		{"optional grant missing", CollectorResult{Name: "os_sql", Path: PathPrimary}, []Statement{denied}, StatusDegraded},
+		{"optional grant missing, rest ok", CollectorResult{Name: "server_info", Path: PathPrimary},
+			[]Statement{ok, denied}, StatusDegraded},
+		{"denied although the grant is held", CollectorResult{Name: "os_sql", Path: PathGrants},
+			[]Statement{denied}, StatusWarn},
+		{"denied plus another error", CollectorResult{Name: "os_sql", Path: PathPrimary},
+			[]Statement{denied, other}, StatusWarn},
+		{"collector without an optional grant", CollectorResult{Name: "cache", Path: PathPrimary},
+			[]Statement{denied}, StatusWarn},
+		{"with grants, all ok", CollectorResult{Name: "os_sql", Path: PathGrants}, []Statement{ok}, StatusOK},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			r := tt.res
+			finish(&r, nil, tt.stmts, time.Now())
+			if r.Status != tt.want {
+				t.Errorf("status = %s, want %s", r.Status, tt.want)
+			}
+		})
+	}
+}
+
+func TestRenderMarkdownOptionalGrants(t *testing.T) {
+	denied := Statement{SQL: "SELECT pg_read_file($1)",
+		Error: "ERROR: permission denied for function pg_read_file (SQLSTATE 42501)"}
+	rep := Report{Servers: []ServerResult{{
+		Label: "pg17", ServerVersionNum: 170011, Detected: "17.11",
+		Collectors: []CollectorResult{
+			{Name: "os_sql", Path: PathPrimary, Status: StatusDegraded, Statements: []Statement{denied}},
+			{Name: "os_sql", Path: PathGrants, Status: StatusOK, Statements: []Statement{{SQL: "SELECT pg_read_file($1)", Rows: 1}}},
+		},
+	}}}
+	md := RenderMarkdown(rep)
+	for _, want := range []string{
+		"| `os_sql` | 🔒 degraded (1/1) |",
+		"| `os_sql (with optional grants)` | ✅ ok (1) |",
+		"## Optional grants",
+		"GRANT EXECUTE ON FUNCTION pg_read_file(text) TO pgpulse_monitor;",
+		"## Failures\n\nNone.",
+	} {
+		if !strings.Contains(md, want) {
+			t.Errorf("markdown missing %q", want)
+		}
+	}
+	if s := Summarize(rep); s.OK != 1 || s.Degraded != 1 || s.Warn != 0 || s.Fail != 0 {
+		t.Errorf("summary = %+v", s)
+	}
+}
+
+func TestTargetFlagDerivesGrantsDSN(t *testing.T) {
+	var tf targetFlags
+	if err := tf.Set("pg17=postgres://pgpulse_monitor:conformance@127.0.0.1:54317/postgres?sslmode=disable"); err != nil {
+		t.Fatal(err)
+	}
+	want := "postgres://" + GrantsRole + ":conformance@127.0.0.1:54317/postgres?sslmode=disable"
+	if tf[0].GrantsDSN != want {
+		t.Errorf("GrantsDSN = %q, want %q", tf[0].GrantsDSN, want)
+	}
+}

@@ -47,8 +47,9 @@ CREATE ROLE pgpulse_monitor WITH LOGIN PASSWORD 'your_secure_password';
 -- Grant the pg_monitor role (read access to statistics views)
 GRANT pg_monitor TO pgpulse_monitor;
 
--- Grant pg_read_server_files for OS metrics via SQL (optional)
+-- Optional, for OS metrics via SQL: both grants are needed (see 2.3)
 GRANT pg_read_server_files TO pgpulse_monitor;
+GRANT EXECUTE ON FUNCTION pg_read_file(text) TO pgpulse_monitor;
 ```
 
 ### 2.2 Enable pg_stat_statements
@@ -68,15 +69,16 @@ CREATE EXTENSION IF NOT EXISTS pg_stat_statements;
 
 PGPulse works without `pg_stat_statements` — query analysis features will simply be unavailable, and a warning will be logged.
 
-### 2.3 pg_read_file Permission Fix (Ubuntu/Debian PG 16+)
+### 2.3 pg_read_file Permission
 
-On Ubuntu 24.04 and Debian with PostgreSQL 16+, the distribution package revokes `EXECUTE` from `PUBLIC` on `pg_read_file`. If you want OS metrics collection via SQL (the default mode), you must explicitly grant execute permission:
+PostgreSQL does not let ordinary roles call `pg_read_file`, on any platform or version: `EXECUTE` is revoked from `PUBLIC`, and absolute paths additionally need `pg_read_server_files`. OS metrics collection via SQL (the default mode) therefore needs both grants from section 2.1:
 
 ```sql
+GRANT pg_read_server_files TO pgpulse_monitor;
 GRANT EXECUTE ON FUNCTION pg_read_file(text) TO pgpulse_monitor;
-GRANT EXECUTE ON FUNCTION pg_read_file(text, bigint, bigint) TO pgpulse_monitor;
-GRANT EXECUTE ON FUNCTION pg_read_file(text, bigint, bigint, boolean) TO pgpulse_monitor;
 ```
+
+Without them PGPulse keeps working: it logs one warning, shows no OS metrics, hostname or OS name for that instance, and checks again every 10 minutes.
 
 This is only needed on Ubuntu/Debian with PG 16+. Other distributions and older PostgreSQL versions are unaffected.
 

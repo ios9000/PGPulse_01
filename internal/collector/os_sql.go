@@ -3,7 +3,8 @@ package collector
 // OSSQLCollector — OS Metrics via PostgreSQL pg_read_file()
 //
 // Reads /proc files on the monitored server via pg_read_file(), parses them,
-// and emits MetricPoints. Requires the pg_read_server_files grant or superuser.
+// and emits MetricPoints. Requires pg_read_server_files plus EXECUTE on
+// pg_read_file(text); without them it degrades to reporting nothing (see readProcFile).
 //
 // Metric Key Mapping (matches agent's snapshotToMetricPoints for compatibility):
 //
@@ -42,6 +43,7 @@ package collector
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"regexp"
 	"strconv"
@@ -64,12 +66,16 @@ var devicePattern = regexp.MustCompile(`^(sd[a-z]+|nvme\d+n\d+|vd[a-z]+|xvd[a-z]
 //   - Question: Is the database host short on CPU, memory or disk throughput, when no agent is installed?
 //   - Views: pg_read_file() on /proc/meminfo, /proc/uptime, /proc/loadavg, /proc/stat, /proc/diskstats
 //   - Collection: 60s (medium group); registered only when os_metrics_method is "sql"
-//   - PG versions: 14+ (no version gate; needs pg_read_server_files)
+//   - PG versions: 14+ (no version gate)
+//   - Privileges: pg_read_server_files plus EXECUTE on pg_read_file(text), on top of pg_monitor.
+//     Without them the collector reports nothing, warns once and re-probes every osSQLDeniedRetry.
 type OSSQLCollector struct {
 	instanceID string
 	pgVersion  version.PGVersion
 
 	mu            sync.Mutex
+	deniedUntil   time.Time // file reads are skipped until this time after a permission denial
+	deniedWarned  bool      // the missing-grant warning was already logged
 	prevCPU       *agent.CPURaw
 	prevDisk      map[string]agent.DiskStatRaw
 	prevTimestamp time.Time
@@ -86,8 +92,55 @@ func NewOSSQLCollector(instanceID string, v version.PGVersion) *OSSQLCollector {
 func (c *OSSQLCollector) Name() string            { return "os_sql" }
 func (c *OSSQLCollector) Interval() time.Duration { return 60 * time.Second }
 
+// osSQLDeniedRetry is how long the collector waits before probing pg_read_file()
+// again after the server answered "permission denied". A grant added later is
+// picked up within this window, without restarting PGPulse.
+const osSQLDeniedRetry = 10 * time.Minute
+
+// errFileReadDenied is returned for file reads skipped because the monitoring
+// role is known to lack the pg_read_file() grants.
+var errFileReadDenied = errors.New("pg_read_file not permitted for the monitoring role")
+
+// fileReadDenied reports whether file reads are currently suspended.
+func (c *OSSQLCollector) fileReadDenied(now time.Time) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return now.Before(c.deniedUntil)
+}
+
+// noteFileReadDenied suspends file reads for osSQLDeniedRetry. It returns true
+// the first time, when the missing-grant warning should be logged.
+func (c *OSSQLCollector) noteFileReadDenied(now time.Time) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.deniedUntil = now.Add(osSQLDeniedRetry)
+	// Deltas would span the gap once access returns; start from a fresh baseline.
+	c.prevCPU = nil
+	c.prevDisk = nil
+	first := !c.deniedWarned
+	c.deniedWarned = true
+	return first
+}
+
+// noteFileReadOK clears a previous denial. It returns true when access was
+// restored after the warning had been logged.
+func (c *OSSQLCollector) noteFileReadOK() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	restored := c.deniedWarned
+	c.deniedWarned = false
+	c.deniedUntil = time.Time{}
+	return restored
+}
+
 // Collect reads /proc files via pg_read_file and returns OS metric points.
+// When the monitoring role lacks the pg_read_file() grants it returns no points
+// and no error: OS metrics over SQL are optional.
 func (c *OSSQLCollector) Collect(ctx context.Context, conn *pgx.Conn, _ InstanceContext) ([]MetricPoint, error) {
+	if c.fileReadDenied(time.Now()) {
+		return nil, nil
+	}
+
 	var points []MetricPoint
 
 	if pts := c.readMeminfo(ctx, conn); pts != nil {
@@ -110,14 +163,33 @@ func (c *OSSQLCollector) Collect(ctx context.Context, conn *pgx.Conn, _ Instance
 }
 
 // readProcFile reads a file from the monitored server via pg_read_file.
+// After a permission denial it stops querying until osSQLDeniedRetry has passed,
+// so one cycle issues a single failing statement instead of one per file.
 func (c *OSSQLCollector) readProcFile(ctx context.Context, conn *pgx.Conn, path string) (string, error) {
+	if c.fileReadDenied(time.Now()) {
+		return "", errFileReadDenied
+	}
 	qctx, cancel := queryContext(ctx)
 	defer cancel()
 	var content string
 	err := conn.QueryRow(qctx, "SELECT pg_read_file($1)", path).Scan(&content)
 	if err != nil {
+		if isPermissionDenied(err) {
+			if c.noteFileReadDenied(time.Now()) {
+				slog.Warn("os_sql: monitoring role may not call pg_read_file(); OS metrics over SQL are disabled "+
+					"for this instance until the grants are added (or use os_metrics_method=agent)",
+					"instance", c.instanceID, "required", fileReadGrantHint,
+					"retry_in", osSQLDeniedRetry.String(), "error", err)
+			} else {
+				slog.Debug("os_sql: pg_read_file still not permitted", "instance", c.instanceID, "error", err)
+			}
+			return "", errFileReadDenied
+		}
 		slog.Warn("os_sql: cannot read proc file", "path", path, "instance", c.instanceID, "error", err)
 		return "", err
+	}
+	if c.noteFileReadOK() {
+		slog.Info("os_sql: pg_read_file is permitted again, OS metrics over SQL resumed", "instance", c.instanceID)
 	}
 	return content, nil
 }

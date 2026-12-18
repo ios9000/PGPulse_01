@@ -14,6 +14,20 @@ END
 $$;
 GRANT pg_monitor TO pgpulse_monitor;
 
+-- Second role: pg_monitor plus the optional grants documented in README.md
+-- (OS metrics over SQL). The harness re-runs the collectors that use
+-- pg_read_file() as this role to prove the documented grants are sufficient.
+DO $$
+BEGIN
+    IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'pgpulse_monitor_files') THEN
+        CREATE ROLE pgpulse_monitor_files LOGIN PASSWORD 'conformance';
+    END IF;
+END
+$$;
+GRANT pg_monitor TO pgpulse_monitor_files;
+GRANT pg_read_server_files TO pgpulse_monitor_files;
+GRANT EXECUTE ON FUNCTION pg_read_file(text) TO pgpulse_monitor_files;
+
 CREATE EXTENSION IF NOT EXISTS pg_stat_statements;
 
 -- Replication slots so the slot collector returns rows (wal_level=logical is
@@ -56,7 +70,7 @@ LANGUAGE sql STABLE AS $fn$
     SELECT coalesce(sum(amount), 0) FROM app.orders WHERE customer = p_customer
 $fn$;
 
-SELECT lo_create(0);
+SELECT lo_from_bytea(0, convert_to(repeat('large object payload ', 500), 'UTF8'));
 
 ANALYZE;
 

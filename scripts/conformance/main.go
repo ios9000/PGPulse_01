@@ -39,7 +39,13 @@ func (t *targetFlags) Set(s string) error {
 	}
 	db := *u
 	db.Path = "/conformance"
-	*t = append(*t, Target{Label: label, DSN: dsn, DBDSN: db.String()})
+	grants := *u
+	if pw, ok := u.User.Password(); ok {
+		grants.User = url.UserPassword(GrantsRole, pw)
+	} else {
+		grants.User = url.User(GrantsRole)
+	}
+	*t = append(*t, Target{Label: label, DSN: dsn, DBDSN: db.String(), GrantsDSN: grants.String()})
 	return nil
 }
 
@@ -59,7 +65,7 @@ func main() {
 	route := flag.String("route", "unspecified", "how the servers were provisioned (recorded in the report)")
 	commit := flag.String("commit", "", "git commit the harness ran against (recorded in the report)")
 	wait := flag.Duration("wait", 90*time.Second, "how long to retry the initial connection to each server")
-	strict := flag.Bool("strict", false, "exit 1 if any collector is not ok")
+	strict := flag.Bool("strict", false, "exit 1 if any collector warns or fails (ok and documented degraded runs pass)")
 	flag.Parse()
 
 	if len(targets) == 0 {
@@ -101,7 +107,7 @@ func main() {
 
 	s := Summarize(rep)
 	logger.Info("conformance finished", "servers", len(rep.Servers), "unreachable", s.Unreachable,
-		"ok", s.OK, "warn", s.Warn, "fail", s.Fail)
+		"ok", s.OK, "degraded", s.Degraded, "warn", s.Warn, "fail", s.Fail)
 	if s.Unreachable > 0 {
 		os.Exit(3)
 	}

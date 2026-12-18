@@ -55,7 +55,7 @@ alerting:
     send_timeout_seconds: 10      # per-message send timeout
 
 # OS metrics collection method (per-instance overridable).
-# "sql"      — collect via pg_read_file('/proc/*'), requires pg_read_server_files grant
+# "sql"      — collect via pg_read_file('/proc/*'), requires pg_read_server_files and EXECUTE on pg_read_file(text)
 # "agent"    — collect via pgpulse-agent binary (requires agent deployment)
 # "disabled" — no OS metrics
 os_metrics:

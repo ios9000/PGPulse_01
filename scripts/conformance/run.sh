@@ -19,7 +19,7 @@
 #   CONFORMANCE_ROUTE     docker | external (default docker)
 #   CONFORMANCE_OUT       output dir (default docs/conformance)
 #   CONFORMANCE_KEEP=1    leave containers running afterwards
-#   CONFORMANCE_STRICT=1  exit 1 if any collector is not ok
+#   CONFORMANCE_STRICT=1  exit 1 if any collector warns or fails (documented degraded runs pass)
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
