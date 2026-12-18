@@ -12,6 +12,16 @@ import (
 // ErrUserNotFound is returned when a user lookup finds no matching row.
 var ErrUserNotFound = errors.New("user not found")
 
+// ErrLastSuperAdmin is returned when an update or delete would leave the
+// deployment without an active super_admin.
+var ErrLastSuperAdmin = errors.New("cannot remove the last active super admin")
+
+// superAdminLockKey is the advisory lock that serializes every change which
+// could reduce the number of active super_admin accounts. Holding it makes
+// the "at least one active super_admin" check and the write atomic, so two
+// concurrent requests cannot both pass the check.
+const superAdminLockKey int64 = 0x70677075_61646d31 // "pgpuadm1"
+
 // User represents a PGPulse user account.
 type User struct {
 	ID           int64
@@ -129,21 +139,66 @@ func (s *PGUserStore) List(ctx context.Context) ([]*User, error) {
 	return users, rows.Err()
 }
 
-// Update modifies mutable fields of a user.
+// Update changes a user's role and/or active flag in one transaction.
+// Returns ErrUserNotFound if the user does not exist, and ErrLastSuperAdmin if
+// the change would demote or deactivate the last active super_admin.
 func (s *PGUserStore) Update(ctx context.Context, id int64, fields UpdateFields) error {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	role, active, err := lockUserForChange(ctx, tx, id)
+	if err != nil {
+		return err
+	}
+	newRole, newActive := role, active
 	if fields.Role != nil {
-		if _, err := s.pool.Exec(ctx,
-			`UPDATE users SET role = $1, updated_at = now() WHERE id = $2`,
-			*fields.Role, id); err != nil {
+		newRole = *fields.Role
+	}
+	if fields.Active != nil {
+		newActive = *fields.Active
+	}
+	wasSuperAdmin := role == string(RoleSuperAdmin) && active
+	staysSuperAdmin := newRole == string(RoleSuperAdmin) && newActive
+	if wasSuperAdmin && !staysSuperAdmin {
+		if err := ensureOtherSuperAdmin(ctx, tx, id); err != nil {
 			return err
 		}
 	}
-	if fields.Active != nil {
-		if _, err := s.pool.Exec(ctx,
-			`UPDATE users SET active = $1, updated_at = now() WHERE id = $2`,
-			*fields.Active, id); err != nil {
-			return err
-		}
+	if _, err := tx.Exec(ctx,
+		`UPDATE users SET role = $1, active = $2, updated_at = now() WHERE id = $3`,
+		newRole, newActive, id); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
+}
+
+// lockUserForChange takes the super_admin advisory lock for the transaction
+// and returns the current role and active flag of the user, locking its row.
+func lockUserForChange(ctx context.Context, tx pgx.Tx, id int64) (role string, active bool, err error) {
+	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock($1)`, superAdminLockKey); err != nil {
+		return "", false, err
+	}
+	err = tx.QueryRow(ctx, `SELECT role, active FROM users WHERE id = $1 FOR UPDATE`, id).Scan(&role, &active)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", false, ErrUserNotFound
+	}
+	return role, active, err
+}
+
+// ensureOtherSuperAdmin returns ErrLastSuperAdmin unless an active
+// super_admin other than id exists. The caller holds the advisory lock.
+func ensureOtherSuperAdmin(ctx context.Context, tx pgx.Tx, id int64) error {
+	var others int64
+	if err := tx.QueryRow(ctx,
+		`SELECT count(*) FROM users WHERE role = $1 AND active = true AND id <> $2`,
+		string(RoleSuperAdmin), id).Scan(&others); err != nil {
+		return err
+	}
+	if others == 0 {
+		return ErrLastSuperAdmin
 	}
 	return nil
 }
@@ -171,14 +226,27 @@ func (s *PGUserStore) CountActiveByRole(ctx context.Context, role string) (int64
 	return count, err
 }
 
-// Delete removes a user by ID. Returns ErrUserNotFound if the user does not exist.
+// Delete removes a user by ID in one transaction. Returns ErrUserNotFound if
+// the user does not exist, and ErrLastSuperAdmin if the user is the last
+// active super_admin.
 func (s *PGUserStore) Delete(ctx context.Context, id int64) error {
-	tag, err := s.pool.Exec(ctx, `DELETE FROM users WHERE id = $1`, id)
+	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return err
 	}
-	if tag.RowsAffected() == 0 {
-		return ErrUserNotFound
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	role, active, err := lockUserForChange(ctx, tx, id)
+	if err != nil {
+		return err
 	}
-	return nil
+	if role == string(RoleSuperAdmin) && active {
+		if err := ensureOtherSuperAdmin(ctx, tx, id); err != nil {
+			return err
+		}
+	}
+	if _, err := tx.Exec(ctx, `DELETE FROM users WHERE id = $1`, id); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
 }
