@@ -3,6 +3,7 @@ package playbook
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"time"
 
@@ -126,6 +127,20 @@ func (s *PGStore) Update(ctx context.Context, pb *Playbook) error {
 		return fmt.Errorf("begin tx: %w", err)
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
+
+	// Built-in playbooks are read-only: SeedBuiltins never restores them, so
+	// an edit would silently replace trusted SQL for good.
+	var isBuiltin bool
+	err = tx.QueryRow(ctx, `SELECT is_builtin FROM playbooks WHERE id = $1 FOR UPDATE`, pb.ID).Scan(&isBuiltin)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrPlaybookNotFound
+		}
+		return fmt.Errorf("load playbook: %w", err)
+	}
+	if isBuiltin {
+		return ErrBuiltinReadOnly
+	}
 
 	_, err = tx.Exec(ctx, `
 		UPDATE playbooks SET name=$1, description=$2, version=version+1, status='draft',
@@ -423,13 +438,24 @@ func (s *PGStore) listRunsWhere(ctx context.Context, extraWhere string, extraArg
 	return runs, total, nil
 }
 
-// CreateRunStep inserts a run step record.
+// CreateRunStep inserts a run step record. step.Definition, when set, is
+// stored as the pinned step definition; an existing row keeps the definition
+// it was created with.
 func (s *PGStore) CreateRunStep(ctx context.Context, step *RunStep) (int64, error) {
+	var snapshot []byte
+	if step.Definition != nil {
+		b, err := json.Marshal(step.Definition)
+		if err != nil {
+			return 0, fmt.Errorf("marshal step definition: %w", err)
+		}
+		snapshot = b
+	}
 	var id int64
 	err := s.pool.QueryRow(ctx, `
 		INSERT INTO playbook_run_steps (run_id, step_order, status, sql_executed,
-			result_json, result_verdict, result_message, error, executed_at, duration_ms, confirmed_by)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+			result_json, result_verdict, result_message, error, executed_at, duration_ms, confirmed_by,
+			step_snapshot)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
 		ON CONFLICT (run_id, step_order) DO UPDATE SET
 			status=EXCLUDED.status, sql_executed=EXCLUDED.sql_executed,
 			result_json=EXCLUDED.result_json, result_verdict=EXCLUDED.result_verdict,
@@ -441,7 +467,7 @@ func (s *PGStore) CreateRunStep(ctx context.Context, step *RunStep) (int64, erro
 		nilIfEmpty(step.SQLExecuted), step.ResultJSON,
 		nilIfEmpty(step.ResultVerdict), nilIfEmpty(step.ResultMessage),
 		nilIfEmpty(step.Error), step.ExecutedAt, step.DurationMs,
-		nilIfEmpty(step.ConfirmedBy),
+		nilIfEmpty(step.ConfirmedBy), snapshot,
 	).Scan(&id)
 	if err != nil {
 		return 0, fmt.Errorf("create run step: %w", err)
@@ -468,7 +494,8 @@ func (s *PGStore) UpdateRunStep(ctx context.Context, step *RunStep) error {
 func (s *PGStore) GetRunSteps(ctx context.Context, runID int64) ([]RunStep, error) {
 	rows, err := s.pool.Query(ctx, `
 		SELECT id, run_id, step_order, status, sql_executed, result_json,
-			result_verdict, result_message, error, executed_at, duration_ms, confirmed_by
+			result_verdict, result_message, error, executed_at, duration_ms, confirmed_by,
+			step_snapshot
 		FROM playbook_run_steps
 		WHERE run_id = $1
 		ORDER BY step_order`, runID)
@@ -481,11 +508,19 @@ func (s *PGStore) GetRunSteps(ctx context.Context, runID int64) ([]RunStep, erro
 	for rows.Next() {
 		var rs RunStep
 		var sqlExec, verdict, msg, errMsg, confirmedBy *string
+		var snapshot []byte
 		err := rows.Scan(&rs.ID, &rs.RunID, &rs.StepOrder, &rs.Status,
 			&sqlExec, &rs.ResultJSON, &verdict, &msg, &errMsg,
-			&rs.ExecutedAt, &rs.DurationMs, &confirmedBy)
+			&rs.ExecutedAt, &rs.DurationMs, &confirmedBy, &snapshot)
 		if err != nil {
 			return nil, fmt.Errorf("scan run step: %w", err)
+		}
+		if len(snapshot) > 0 {
+			var def Step
+			if err := json.Unmarshal(snapshot, &def); err != nil {
+				return nil, fmt.Errorf("decode step definition for run %d step %d: %w", rs.RunID, rs.StepOrder, err)
+			}
+			rs.Definition = &def
 		}
 		if sqlExec != nil {
 			rs.SQLExecuted = *sqlExec
