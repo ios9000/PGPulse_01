@@ -1,3 +1,11 @@
+## [M16] — 2026-12-18 — docs: roadmap commitment and M16 scope
+
+### Changed
+- Roadmap: M16 and M17 are committed; M18 and M19 are outlines whose scope is confirmed at M17 exit.
+- Roadmap: M16 gains a status column, the first group of security fixes (1–6) from `docs/security/REVIEW-2026-11.md`, the maintenance ETA tracker key mismatch, and the Docker and demo provisioning defects. M17 gains the second group of security fixes (7–13).
+
+---
+
 ## [M16_S2] — 2026-11-04 — docs: reframe around the fleet product
 
 ### Changed

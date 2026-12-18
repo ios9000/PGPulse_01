@@ -1,8 +1,10 @@
 # PGPulse — Roadmap
 
-**Last updated:** 2026-11-04
+**Last updated:** 2026-12-18
 
 **Direction (since M16):** PGPulse is a fleet incident-intelligence system with cross-tier root cause analysis. Its product form is a DBA agent system: PGPulse is the evidence layer, DBPortal is the execution layer with human approval. M16–M19 below are the milestones of that direction; the PGAM-era milestones remain for history only.
+
+**Commitment (decided 2026-12-18):** M16 and M17 are committed. M18 and M19 are outlines: both depend on DBPortal's execution seam, so their scope is confirmed or revised when M17 meets its exit criteria.
 
 ---
 
@@ -34,10 +36,10 @@
 | M14_04 | Guided Remediation Playbooks | ✅ Done | 2026-03-25 |
 | M15_01 | Maintenance Forecasting (ETA + Need) | ✅ Done | 2026-03-28 |
 | M15_02 | Window Feasibility + Full UI + Integrations | ⛔ Superseded by M18 | — |
-| M16 | Cut the anchor | 🔲 Next | — |
-| M17 | Cluster model + cross-tier RCA | 🔲 Not Started | — |
-| M18 | Operation forecasting | 🔲 Not Started | — |
-| M19 | Agent loop | 🔲 Not Started | — |
+| M16 | Cut the anchor | 🔶 In Progress | — |
+| M17 | Cluster model + cross-tier RCA | 🔲 Next (specs drafted) | — |
+| M18 | Operation forecasting | 📝 Outline — confirmed at M17 exit | — |
+| M19 | Agent loop | 📝 Outline — confirmed at M17 exit | — |
 
 ### Retired milestones
 
@@ -53,19 +55,39 @@ These were carried over from the original PGAM feature list and are no longer mi
 
 ## M16 — Cut the anchor
 
-Remove the PGAM lineage from the project so that nothing downstream inherits it, and put the collector and metric foundations in a state M17 can build on.
+Remove the PGAM lineage from the project so that nothing downstream inherits it, put the collector and metric foundations in a state M17 can build on, and close the security and deployment gaps that would otherwise be inherited by M17.
 
-| Item | Scope |
-|---|---|
-| Archive PGAM docs | `docs/legacy/` and PGAM feature-audit material move to `docs/archive/pgam/` with a README marking it historical; strategy, roadmap, README and CLAUDE.md reframed |
-| Strip lineage comments | Remove "PGAM query #N" / `analiz2.php` references from code comments and docs that are not archived |
-| Re-document collectors by tier | `docs/collectors.md`: every collector grouped by tier (PostgreSQL instance, per-database, replication, progress, statements, locks, OS, cluster), with metric keys and version gates |
-| Metric naming standardization | One naming scheme for all metric keys (resolving `os.*` vs `pg.os.*`, `os.diskstat.*` vs `os.disk.*`, cache-hit-ratio mismatch), applied with a storage migration and a compatibility read path; closes the MW_01 parking note |
-| Agent as default OS path | `os_metrics.method: agent` becomes the default; the SQL (`pg_read_file`) path stays as a fallback |
-| Security-vetting package | A self-contained package (threat model, privilege list, SQL audit, dependency review) that a security reviewer can read without the rest of the repo |
-| PG 18 in the conformance set | PostgreSQL 18 joins the test matrix (14, 15, 16, 17, 18); version gates verified |
+Status as of 2026-12-18:
 
-Exit criteria: no PGAM-rewrite framing anywhere outside `docs/archive/`; link check green; conformance suite green on PG 14–18.
+| Item | Scope | Status |
+|---|---|---|
+| Archive PGAM docs | `docs/legacy/` and PGAM feature-audit material move to `docs/archive/pgam/` with a README marking it historical; strategy, roadmap, README and CLAUDE.md reframed | 🔶 In review (M16_S2) |
+| Strip lineage comments | Remove "PGAM query #N" / `analiz2.php` references from code comments and docs that are not archived | ✅ Done |
+| Re-document collectors by tier | `docs/collectors.md`: every collector grouped by tier (PostgreSQL instance, per-database, replication, progress, statements, locks, OS, cluster), with metric keys and version gates | ✅ Done |
+| Security-vetting package | A self-contained package (threat model, privilege list, SQL audit, dependency review) that a security reviewer can read without the rest of the repo | ✅ Done (`docs/security/`) |
+| PG 18 in the conformance set | PostgreSQL 18 joins the test matrix (14, 15, 16, 17, 18); version gates verified | ✅ Done (`docs/conformance/`) |
+| Security review | Outside-reviewer pass over auth, API, playbooks, SQL construction, secrets and dependencies: `docs/security/REVIEW-2026-11.md` | 🔶 In review |
+| Security fixes, first group | Fixes 1–6 of the review's fix list, the ones required before PGPulse is reachable from anything but localhost (table below) | 🔲 Not Started |
+| Metric naming standardization | One naming scheme for all metric keys (resolving `os.*` vs `pg.os.*`, `os.diskstat.*` vs `os.disk.*`, cache-hit-ratio mismatch), applied with a storage migration and a compatibility read path; closes the MW_01 parking note. Includes the maintenance ETA tracker, which reads `progress.*` while collectors store `pg.progress.*` and so receives no data | 🔲 Not Started |
+| Agent as default OS path | `os_metrics.method: agent` becomes the default; the SQL (`pg_read_file`) path stays as a fallback. A startup warning when the method resolves to `sql` is already in place | 🔲 Not Started |
+| Deployment defects | `deploy/docker` builder image on Go 1.23 while `go.mod` needs 1.25, no frontend stage, no config mounted; `deploy/demo/provision.sh` writes `auth.seed_admin` while the server reads `auth.initial_admin` | 🔲 Not Started |
+
+Remaining work, in order: security fixes (first group) → metric naming standardization → agent as default OS path → deployment defects.
+
+### Security fixes, first group
+
+From the fix list in `docs/security/REVIEW-2026-11.md`; finding numbers refer to that document.
+
+| # | Change | Findings |
+|---|---|---|
+| 1 | Fail closed on authentication: auth on by default, loopback-only listener when it is off, reject the example JWT secret and the `changeme` admin password | 1.1, 1.2 |
+| 2 | Stop non-`super_admin` callers from changing or resetting `super_admin` and `roles_admin` accounts; keep at least one active `super_admin` | 2.1 |
+| 3 | Playbooks: validate the safety tier and refuse unknown ones; require `instance_management` to write a playbook and to execute anything above diagnostic; run only `stable` playbooks; pin step SQL to the run | 3.1, 2.2, 3.4 |
+| 4 | `/explain`: read-only transaction, statement allow-list, always roll back | 3.2 |
+| 5 | Replace `substituteDBName` with a parsed connection config | 3.3 |
+| 6 | Redact secret-bearing settings at capture time and clean the stored snapshots | 5.1 |
+
+Exit criteria: no PGAM-rewrite framing anywhere outside `docs/archive/`; link check green; conformance suite green on PG 14–18; every Critical and High finding covered by fixes 1–6 closed with a test; the maintenance ETA tracker receives data under the standardized keys; the Docker quick start and a fresh demo VM both start without manual workarounds.
 
 ## M17 — Cluster model + cross-tier RCA
 
@@ -79,10 +101,15 @@ The cluster, not the instance, becomes the entity PGPulse reasons about, and RCA
 | Attribution | `application_name` and trace-context attribution so an incident can be tied to the application that caused it |
 | Tier nodes and chains | Causal graph gains tier nodes; chains may start or end outside PostgreSQL (application → pool → proxy → HA → PostgreSQL → OS) |
 | Evidence export | An incident's timeline, ranked chains and supporting metrics exported as a self-contained bundle (what M9 "reports" became) |
+| Security fixes, second group | Fixes 7–13 of `docs/security/REVIEW-2026-11.md`: one audit table written by every state-changing handler with real approval records, rate limiter keyed on the peer address, token versioning and refresh rotation, DSN validation, dependency upgrades with `govulncheck` and `npm audit` in CI, body-size limits and optional TLS, pooled API read connections with an effective statement timeout |
 
-Exit criteria: one cross-tier incident reproduced on the demo kit is traced to a cause outside PostgreSQL and exported.
+Specs: `docs/specs/tier-adapter.md`, `docs/specs/app-attribution.md`, `docs/specs/patroni-adapter.md` (drafts, 2026-11-04).
 
-## M18 — Operation forecasting
+Exit criteria: one cross-tier incident reproduced on the demo kit is traced to a cause outside PostgreSQL and exported; every state-changing API call leaves an audit record.
+
+## M18 — Operation forecasting (outline)
+
+Not committed. Scope is confirmed or revised at M17 exit, once DBPortal's execution seam is known.
 
 | Item | Scope |
 |---|---|
@@ -91,7 +118,9 @@ Exit criteria: one cross-tier incident reproduced on the demo kit is traced to a
 
 Exit criteria: forecast error measured on at least one live vacuum, analyze and reindex run; one playbook handed to the seam end to end.
 
-## M19 — Agent loop
+## M19 — Agent loop (outline)
+
+Not committed. Scope is confirmed or revised at M17 exit, together with M18.
 
 | Item | Scope |
 |---|---|
