@@ -66,7 +66,7 @@ func TestWarnOSMetricsSQL(t *testing.T) {
 		if n := strings.Count(out, "\n"); n != 1 {
 			t.Errorf("expected exactly one log line, got %d: %q", n, out)
 		}
-		for _, s := range []string{"level=WARN", "pg_read_file", "docs/security/VETTING.md", "instances=\"[a b]\""} {
+		for _, s := range []string{"level=WARN", "pg_read_file", "pg_read_server_files and EXECUTE on pg_read_file(text)", "docs/security/VETTING.md", "instances=\"[a b]\""} {
 			if !strings.Contains(out, s) {
 				t.Errorf("log line missing %q: %q", s, out)
 			}

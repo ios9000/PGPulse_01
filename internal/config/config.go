@@ -343,7 +343,7 @@ func WarnOSMetricsSQL(logger *slog.Logger, cfg Config) bool {
 		return false
 	}
 	logger.Warn("os_metrics_method=sql: OS metrics are read with pg_read_file() on the monitored server, "+
-		"which needs pg_read_server_files; consider os_metrics_method agent or disabled, see docs/security/VETTING.md",
+		"which needs pg_read_server_files and EXECUTE on pg_read_file(text); consider os_metrics_method agent or disabled, see docs/security/VETTING.md",
 		"instances", ids)
 	return true
 }
