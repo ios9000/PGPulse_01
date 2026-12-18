@@ -39,8 +39,16 @@ func NewExecutor(connProv ConnProvider, cfg PlaybookConfig, logger *slog.Logger)
 // ExecuteStep runs a single step's SQL against the target instance.
 // All execution uses transaction-scoped SET LOCAL (C1).
 // Multi-statement SQL is rejected (C2).
-// Tier 4 (external) steps cannot be executed.
+// Tier 4 (external) steps cannot be executed, and a step with an unknown
+// tier is refused.
+// Diagnostic steps run in a READ ONLY transaction. That blocks DML and DDL,
+// but not functions with effects outside the transaction (for example
+// pg_terminate_backend), so it is not the only control: who may author and
+// promote a playbook is enforced by the API.
 func (e *Executor) ExecuteStep(ctx context.Context, instanceID string, step Step) (*ExecutionResult, error) {
+	if !ValidTier(step.SafetyTier) {
+		return nil, fmt.Errorf("refusing to execute step with unknown safety tier %q", step.SafetyTier)
+	}
 	// Tier 4: manual action only.
 	if step.SafetyTier == TierExternal {
 		return nil, fmt.Errorf("external steps cannot be executed — manual action required")
@@ -61,7 +69,13 @@ func (e *Executor) ExecuteStep(ctx context.Context, instanceID string, step Step
 	defer func() { _ = conn.Close(ctx) }()
 
 	// C1: Transaction-scoped execution with SET LOCAL.
-	tx, err := conn.Begin(ctx)
+	txOpts := pgx.TxOptions{}
+	if step.SafetyTier == TierDiagnostic {
+		// SET LOCAL default_transaction_read_only only affects transactions
+		// started later; the access mode has to be set when this one begins.
+		txOpts.AccessMode = pgx.ReadOnly
+	}
+	tx, err := conn.BeginTx(ctx, txOpts)
 	if err != nil {
 		return nil, fmt.Errorf("begin transaction: %w", err)
 	}
@@ -77,13 +91,6 @@ func (e *Executor) ExecuteStep(ctx context.Context, instanceID string, step Step
 	}
 	if _, err := tx.Exec(ctx, "SET LOCAL lock_timeout = '5s'"); err != nil {
 		return nil, fmt.Errorf("set lock_timeout: %w", err)
-	}
-
-	// Tier 1: enforce READ ONLY.
-	if step.SafetyTier == TierDiagnostic {
-		if _, err := tx.Exec(ctx, "SET LOCAL default_transaction_read_only = ON"); err != nil {
-			return nil, fmt.Errorf("set read_only: %w", err)
-		}
 	}
 
 	// Execute the step SQL.

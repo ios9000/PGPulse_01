@@ -2,6 +2,8 @@ package api
 
 import (
 	"encoding/json"
+	"errors"
+	"fmt"
 	"net/http"
 	"strconv"
 	"time"
@@ -70,8 +72,14 @@ func (s *APIServer) handleCreatePlaybook(w http.ResponseWriter, r *http.Request)
 		writeError(w, http.StatusBadRequest, "INVALID_BODY", err.Error())
 		return
 	}
+	if err := playbook.ValidateSteps(pb.Steps); err != nil {
+		writeError(w, http.StatusBadRequest, "INVALID_PLAYBOOK", err.Error())
+		return
+	}
 	pb.Status = "draft"
 	pb.Version = 1
+	// Only the seeder creates built-in playbooks.
+	pb.IsBuiltin = false
 	claims := auth.ClaimsFromContext(r.Context())
 	if claims != nil {
 		pb.Author = claims.Username
@@ -101,13 +109,25 @@ func (s *APIServer) handleUpdatePlaybook(w http.ResponseWriter, r *http.Request)
 		writeError(w, http.StatusBadRequest, "INVALID_BODY", err.Error())
 		return
 	}
+	if err := playbook.ValidateSteps(pb.Steps); err != nil {
+		writeError(w, http.StatusBadRequest, "INVALID_PLAYBOOK", err.Error())
+		return
+	}
 	pb.ID = id
 	claims := auth.ClaimsFromContext(r.Context())
 	if claims != nil {
 		pb.Author = claims.Username
 	}
 	if err := s.playbookStore.Update(r.Context(), &pb); err != nil {
-		writeError(w, http.StatusInternalServerError, "UPDATE_ERROR", err.Error())
+		switch {
+		case errors.Is(err, playbook.ErrBuiltinReadOnly):
+			writeError(w, http.StatusForbidden, "BUILTIN_READ_ONLY",
+				"built-in playbooks cannot be edited; create a new playbook instead")
+		case errors.Is(err, playbook.ErrPlaybookNotFound):
+			writeError(w, http.StatusNotFound, "NOT_FOUND", "playbook not found")
+		default:
+			writeError(w, http.StatusInternalServerError, "UPDATE_ERROR", err.Error())
+		}
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]string{"status": "updated"})
@@ -230,6 +250,18 @@ func (s *APIServer) handleStartRun(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// Only promoted playbooks run. A draft has not been reviewed, and an
+	// update resets a playbook to draft.
+	if pb.Status != playbook.StatusStable {
+		writeError(w, http.StatusConflict, "PLAYBOOK_NOT_STABLE",
+			fmt.Sprintf("playbook is %s; only stable playbooks can be run", pb.Status))
+		return
+	}
+	if err := playbook.ValidateSteps(pb.Steps); err != nil {
+		writeError(w, http.StatusConflict, "INVALID_PLAYBOOK", err.Error())
+		return
+	}
+
 	var body struct {
 		TriggerSource string `json:"trigger_source"`
 		TriggerID     string `json:"trigger_id"`
@@ -259,12 +291,16 @@ func (s *APIServer) handleStartRun(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Pre-create pending step records for all steps.
-	for _, step := range pb.Steps {
+	// Pre-create pending step records for all steps. Each record carries a
+	// copy of the step definition: the run executes that copy, so a later
+	// edit of the playbook cannot change what this run does.
+	for i := range pb.Steps {
+		step := pb.Steps[i]
 		rs := &playbook.RunStep{
-			RunID:     runID,
-			StepOrder: step.StepOrder,
-			Status:    "pending",
+			RunID:      runID,
+			StepOrder:  step.StepOrder,
+			Status:     "pending",
+			Definition: &step,
 		}
 		if _, err := s.playbookStore.CreateRunStep(r.Context(), rs); err != nil {
 			s.logger.Warn("failed to create run step", "run_id", runID, "step", step.StepOrder, "error", err)
@@ -299,6 +335,10 @@ func (s *APIServer) handleGetRun(w http.ResponseWriter, r *http.Request) {
 	// Include playbook steps definition for the wizard.
 	pb, err := s.playbookStore.Get(r.Context(), run.PlaybookID)
 	if err == nil && pb != nil {
+		// Show the steps this run will execute, not the playbook's current ones.
+		if pinned := pinnedSteps(run); pinned != nil {
+			pb.Steps = pinned
+		}
 		resp := map[string]any{
 			"run":      run,
 			"playbook": pb,
@@ -333,17 +373,37 @@ func (s *APIServer) handleExecuteStep(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if run.Status != "in_progress" {
+		writeError(w, http.StatusConflict, "RUN_NOT_ACTIVE",
+			fmt.Sprintf("run is %s; steps can only be executed while it is in progress", run.Status))
+		return
+	}
+
 	pb, err := s.playbookStore.Get(r.Context(), run.PlaybookID)
 	if err != nil || pb == nil {
 		writeError(w, http.StatusNotFound, "PLAYBOOK_NOT_FOUND", "playbook not found")
 		return
 	}
+	// A playbook that was edited or deprecated after the run started stops
+	// the run. The pinned steps below already keep the SQL fixed; this check
+	// makes deprecating a playbook an effective stop for runs in progress.
+	if pb.Version != run.PlaybookVersion || pb.Status != playbook.StatusStable {
+		writeError(w, http.StatusConflict, "PLAYBOOK_CHANGED",
+			"the playbook was changed or is no longer stable since this run started; abandon the run and start a new one")
+		return
+	}
 
-	// Find the step definition.
+	// Find the step definition pinned to this run. The playbook's current
+	// steps are never executed.
 	var step *playbook.Step
-	for i := range pb.Steps {
-		if pb.Steps[i].StepOrder == stepOrder {
-			step = &pb.Steps[i]
+	for i := range run.Steps {
+		if run.Steps[i].StepOrder == stepOrder {
+			step = run.Steps[i].Definition
+			if step == nil {
+				writeError(w, http.StatusConflict, "RUN_NOT_PINNED",
+					"this run was started before step pinning and cannot be executed; start a new run")
+				return
+			}
 			break
 		}
 	}
@@ -354,11 +414,23 @@ func (s *APIServer) handleExecuteStep(w http.ResponseWriter, r *http.Request) {
 
 	claims := auth.ClaimsFromContext(r.Context())
 
-	// Tier-based permission check.
+	// Tier-based permission check. Every tier has a case and anything else
+	// is refused: an unrecognised tier must never reach execution.
 	switch step.SafetyTier {
 	case playbook.TierDiagnostic:
-		// Auto-execute, no extra permission.
-	case playbook.TierRemediate:
+		// Read-only transaction, no extra permission.
+	case playbook.TierRemediate, playbook.TierDangerous:
+		// Anything above diagnostic changes the monitored database, so it
+		// needs instance_management as well as an explicit confirmation of
+		// the pinned SQL.
+		if claims == nil || !auth.HasPermission(auth.Role(claims.Role), auth.PermInstanceManagement) {
+			writeJSON(w, http.StatusOK, map[string]any{
+				"status":      "awaiting_approval",
+				"message":     "This step must be executed by a user with instance_management (dba or super_admin)",
+				"safety_tier": step.SafetyTier,
+			})
+			return
+		}
 		var body struct {
 			Confirmed bool `json:"confirmed"`
 		}
@@ -368,14 +440,6 @@ func (s *APIServer) handleExecuteStep(w http.ResponseWriter, r *http.Request) {
 				"status":      "awaiting_confirmation",
 				"sql":         step.SQLTemplate,
 				"safety_tier": step.SafetyTier,
-			})
-			return
-		}
-	case playbook.TierDangerous:
-		if claims == nil || !auth.HasPermission(auth.Role(claims.Role), auth.PermInstanceManagement) {
-			writeJSON(w, http.StatusOK, map[string]any{
-				"status":  "awaiting_approval",
-				"message": "This action requires DBA approval",
 			})
 			return
 		}
@@ -394,6 +458,10 @@ func (s *APIServer) handleExecuteStep(w http.ResponseWriter, r *http.Request) {
 			ExecutedAt: &now,
 		}
 		_ = s.playbookStore.UpdateRunStep(r.Context(), rs)
+		return
+	default:
+		writeError(w, http.StatusConflict, "UNKNOWN_SAFETY_TIER",
+			fmt.Sprintf("step has unknown safety tier %q and cannot be executed", step.SafetyTier))
 		return
 	}
 
@@ -473,6 +541,22 @@ func (s *APIServer) handleExecuteStep(w http.ResponseWriter, r *http.Request) {
 		"next_step":   nextStep,
 		"run_status":  run.Status,
 	})
+}
+
+// pinnedSteps returns the step definitions pinned to a run, in step order, or
+// nil when the run predates step pinning.
+func pinnedSteps(run *playbook.Run) []playbook.Step {
+	steps := make([]playbook.Step, 0, len(run.Steps))
+	for _, rs := range run.Steps {
+		if rs.Definition == nil {
+			return nil
+		}
+		steps = append(steps, *rs.Definition)
+	}
+	if len(steps) == 0 {
+		return nil
+	}
+	return steps
 }
 
 // handleConfirmStep confirms a Tier 2 step (instance_management required).

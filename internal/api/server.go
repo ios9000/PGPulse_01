@@ -297,20 +297,20 @@ func (s *APIServer) Routes() http.Handler {
 					r.Get("/playbooks", s.handleListPlaybooks)
 					r.Get("/playbooks/resolve", s.handleResolvePlaybook)
 
+					// Writing a playbook means writing SQL that runs against
+					// monitored databases, and promoting one makes it runnable,
+					// so every playbook mutation needs instance_management.
 					r.Group(func(r chi.Router) {
-						r.Use(auth.RequirePermission(auth.PermAlertManagement, writeErrorRaw))
+						r.Use(auth.RequirePermission(auth.PermInstanceManagement, writeErrorRaw))
 						r.Post("/playbooks", s.handleCreatePlaybook)
 					})
 
 					r.Route("/playbooks/{id}", func(r chi.Router) {
 						r.Get("/", s.handleGetPlaybook)
 						r.Group(func(r chi.Router) {
-							r.Use(auth.RequirePermission(auth.PermAlertManagement, writeErrorRaw))
+							r.Use(auth.RequirePermission(auth.PermInstanceManagement, writeErrorRaw))
 							r.Put("/", s.handleUpdatePlaybook)
 							r.Post("/deprecate", s.handleDeprecatePlaybook)
-						})
-						r.Group(func(r chi.Router) {
-							r.Use(auth.RequirePermission(auth.PermUserManagement, writeErrorRaw))
 							r.Delete("/", s.handleDeletePlaybook)
 							r.Post("/promote", s.handlePromotePlaybook)
 						})
