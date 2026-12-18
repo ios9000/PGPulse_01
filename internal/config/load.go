@@ -14,6 +14,12 @@ import (
 // Load reads configuration from the YAML file at path, applies
 // PGPULSE_* environment variable overrides, and validates the result.
 func Load(path string) (Config, error) {
+	return LoadWithOptions(path, LoadOptions{})
+}
+
+// LoadWithOptions is Load with command-line overrides applied before
+// validation.
+func LoadWithOptions(path string, opts LoadOptions) (Config, error) {
 	k := koanf.New(".")
 
 	if err := k.Load(file.Provider(path), yaml.Parser()); err != nil {
@@ -27,6 +33,17 @@ func Load(path string) (Config, error) {
 	var cfg Config
 	if err := k.Unmarshal("", &cfg); err != nil {
 		return Config{}, fmt.Errorf("unmarshal config: %w", err)
+	}
+
+	// Authentication fails closed: a config that does not say auth.enabled
+	// gets authentication whenever there is a storage database to hold users.
+	// Without storage (live mode) there is no user store, so auth stays off
+	// and the listener is restricted to loopback instead (see ResolveListen).
+	if !k.Exists("auth.enabled") {
+		cfg.Auth.Enabled = cfg.Storage.DSN != ""
+	}
+	if opts.DisableAuth {
+		cfg.Auth.Enabled = false
 	}
 
 	if err := validate(&cfg); err != nil {
@@ -266,6 +283,7 @@ func alertingDefaults(c *AlertingConfig) {
 }
 
 // validateAuth applies auth defaults and validates auth config when enabled.
+// It refuses the example JWT secrets and the example initial admin passwords.
 func validateAuth(cfg *Config) error {
 	if !cfg.Auth.Enabled {
 		return nil
@@ -273,8 +291,24 @@ func validateAuth(cfg *Config) error {
 	if cfg.Storage.DSN == "" {
 		return fmt.Errorf("auth.enabled=true requires storage.dsn to be configured")
 	}
+	if cfg.Auth.JWTSecret == "" {
+		return fmt.Errorf("auth.jwt_secret is not set: authentication is on by default when storage.dsn is configured; " +
+			"set auth.jwt_secret to at least 32 random characters (for example: openssl rand -base64 32), " +
+			"or set auth.enabled: false to run without authentication on a loopback address only")
+	}
 	if len(cfg.Auth.JWTSecret) < 32 {
 		return fmt.Errorf("auth.jwt_secret must be at least 32 characters")
+	}
+	if IsPlaceholderJWTSecret(cfg.Auth.JWTSecret) {
+		return fmt.Errorf("auth.jwt_secret is the published example value, so anyone could forge tokens; " +
+			"replace it with at least 32 random characters (for example: openssl rand -base64 32)")
+	}
+	if cfg.Auth.RefreshSecret != "" && IsPlaceholderJWTSecret(cfg.Auth.RefreshSecret) {
+		return fmt.Errorf("auth.refresh_secret is the published example value; replace it or leave it empty")
+	}
+	if cfg.Auth.InitialAdmin != nil && IsPlaceholderPassword(cfg.Auth.InitialAdmin.Password) {
+		return fmt.Errorf("auth.initial_admin.password is the published example value %q; set a real password, "+
+			"or remove auth.initial_admin once the first admin exists", cfg.Auth.InitialAdmin.Password)
 	}
 	if cfg.Auth.AccessTokenTTL == 0 {
 		cfg.Auth.AccessTokenTTL = 24 * time.Hour
