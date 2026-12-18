@@ -542,7 +542,7 @@ in production builds (`web/src/main.tsx:4`, `:29`).
 - No log forwarding (syslog, OTLP, etc.) is built in.
 - Startup warning added for vetting: when any enabled instance resolves to `os_metrics_method: sql`, one `WARN` line
   is logged, e.g. **[tested]**
-  `level=WARN msg="os_metrics_method=sql: OS metrics are read with pg_read_file() on the monitored server, which needs pg_read_server_files; consider os_metrics_method agent or disabled, see docs/security/VETTING.md" instances=[cli-target]`
+  `level=WARN msg="os_metrics_method=sql: OS metrics are read with pg_read_file() on the monitored server, which needs pg_read_server_files and EXECUTE on pg_read_file(text); consider os_metrics_method agent or disabled, see docs/security/VETTING.md" instances=[cli-target]`
   (`internal/config/config.go`, `WarnOSMetricsSQL`).
 
 ---

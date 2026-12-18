@@ -337,7 +337,8 @@ func (s *APIServer) handleGetDatabaseMetrics(w http.ResponseWriter, r *http.Requ
 		// Scalar counts
 		case"pg.db.large_objects.count":
 			resp.LargeObjectCount = p.Value
-		case"pg.db.large_objects.size_bytes":
+		// On-disk size of pg_largeobject, emitted by collectLargeObjectSizes.
+		case "pg.db.large_objects.total_bytes":
 			resp.LargeObjectSizeBytes = p.Value
 		case"pg.db.unlogged.count":
 			resp.UnloggedCount = p.Value
