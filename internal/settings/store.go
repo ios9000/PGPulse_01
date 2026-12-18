@@ -2,14 +2,126 @@ package settings
 
 import (
 	"context"
+	"crypto/rand"
 	"encoding/json"
+	"fmt"
+	"sync"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 // PGSnapshotStore implements SnapshotStore using PostgreSQL.
+//
+// Secret-bearing settings are redacted before a snapshot is written, so they
+// never reach the metadata database, and again when a snapshot is read, so a
+// snapshot stored by an older version is never returned with its secrets.
 type PGSnapshotStore struct {
 	pool *pgxpool.Pool
+
+	mu       sync.Mutex
+	redactor *Redactor
+}
+
+// getRedactor returns the Redactor for this deployment, creating and storing
+// its key on first use. The key lives in the metadata database so that
+// fingerprints stay comparable across restarts.
+func (s *PGSnapshotStore) getRedactor(ctx context.Context) (*Redactor, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.redactor != nil {
+		return s.redactor, nil
+	}
+	fresh := make([]byte, 32)
+	if _, err := rand.Read(fresh); err != nil {
+		return nil, fmt.Errorf("generate settings redaction key: %w", err)
+	}
+	if _, err := s.pool.Exec(ctx,
+		`INSERT INTO settings_redaction (id, hmac_key) VALUES (true, $1) ON CONFLICT (id) DO NOTHING`,
+		fresh); err != nil {
+		return nil, fmt.Errorf("store settings redaction key: %w", err)
+	}
+	var key []byte
+	if err := s.pool.QueryRow(ctx, `SELECT hmac_key FROM settings_redaction WHERE id`).Scan(&key); err != nil {
+		return nil, fmt.Errorf("load settings redaction key: %w", err)
+	}
+	s.redactor = NewRedactor(key)
+	return s.redactor, nil
+}
+
+// scrubBatchSize is how many snapshots RedactStored rewrites per query.
+const scrubBatchSize = 50
+
+// RedactStored redacts the snapshots that were stored before redaction
+// existed. It runs once: when it completes it records the time, and later
+// calls return immediately. It returns the number of snapshots rewritten.
+func (s *PGSnapshotStore) RedactStored(ctx context.Context) (int, error) {
+	red, err := s.getRedactor(ctx)
+	if err != nil {
+		return 0, err
+	}
+	var done bool
+	if err := s.pool.QueryRow(ctx,
+		`SELECT scrubbed_at IS NOT NULL FROM settings_redaction WHERE id`).Scan(&done); err != nil {
+		return 0, fmt.Errorf("check settings scrub state: %w", err)
+	}
+	if done {
+		return 0, nil
+	}
+
+	type row struct {
+		id       int64
+		settings []byte
+	}
+	rewritten := 0
+	var lastID int64
+	for {
+		rows, err := s.pool.Query(ctx, `
+			SELECT id, settings FROM settings_snapshots
+			WHERE id > $1 ORDER BY id LIMIT $2`, lastID, scrubBatchSize)
+		if err != nil {
+			return rewritten, fmt.Errorf("read snapshots to scrub: %w", err)
+		}
+		var batch []row
+		for rows.Next() {
+			var r row
+			if err := rows.Scan(&r.id, &r.settings); err != nil {
+				rows.Close()
+				return rewritten, fmt.Errorf("scan snapshot to scrub: %w", err)
+			}
+			batch = append(batch, r)
+		}
+		rows.Close()
+		if err := rows.Err(); err != nil {
+			return rewritten, fmt.Errorf("read snapshots to scrub: %w", err)
+		}
+		if len(batch) == 0 {
+			break
+		}
+		for _, r := range batch {
+			lastID = r.id
+			m := make(map[string]SettingValue)
+			if err := json.Unmarshal(r.settings, &m); err != nil {
+				return rewritten, fmt.Errorf("decode snapshot %d: %w", r.id, err)
+			}
+			if !red.RedactSettings(m) {
+				continue
+			}
+			clean, err := json.Marshal(m)
+			if err != nil {
+				return rewritten, fmt.Errorf("encode snapshot %d: %w", r.id, err)
+			}
+			if _, err := s.pool.Exec(ctx,
+				`UPDATE settings_snapshots SET settings = $1 WHERE id = $2`, clean, r.id); err != nil {
+				return rewritten, fmt.Errorf("rewrite snapshot %d: %w", r.id, err)
+			}
+			rewritten++
+		}
+	}
+	if _, err := s.pool.Exec(ctx,
+		`UPDATE settings_redaction SET scrubbed_at = now() WHERE id`); err != nil {
+		return rewritten, fmt.Errorf("record settings scrub: %w", err)
+	}
+	return rewritten, nil
 }
 
 // NewPGSnapshotStore creates a settings snapshot store.
@@ -17,8 +129,19 @@ func NewPGSnapshotStore(pool *pgxpool.Pool) *PGSnapshotStore {
 	return &PGSnapshotStore{pool: pool}
 }
 
+// SaveSnapshot stores a snapshot. Secret-bearing values are redacted first;
+// the caller's map is not modified.
 func (s *PGSnapshotStore) SaveSnapshot(ctx context.Context, snap Snapshot) error {
-	settingsJSON, err := json.Marshal(snap.Settings)
+	red, err := s.getRedactor(ctx)
+	if err != nil {
+		return err
+	}
+	clean := make(map[string]SettingValue, len(snap.Settings))
+	for name, v := range snap.Settings {
+		clean[name] = v
+	}
+	red.RedactSettings(clean)
+	settingsJSON, err := json.Marshal(clean)
 	if err != nil {
 		return err
 	}
@@ -44,6 +167,11 @@ func (s *PGSnapshotStore) GetSnapshot(ctx context.Context, id int64) (*Snapshot,
 	if err := json.Unmarshal(settingsJSON, &snap.Settings); err != nil {
 		return nil, err
 	}
+	red, err := s.getRedactor(ctx)
+	if err != nil {
+		return nil, err
+	}
+	red.RedactSettings(snap.Settings)
 	return &snap, nil
 }
 

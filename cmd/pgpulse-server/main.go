@@ -181,6 +181,13 @@ func main() {
 
 		// M8_02: Settings snapshot store + collector.
 		snapshotStore := settings.NewPGSnapshotStore(pgPool)
+		// Remove secrets from settings snapshots stored by earlier versions.
+		// A failure is not fatal: snapshots are also redacted when they are read.
+		if n, err := snapshotStore.RedactStored(ctx); err != nil {
+			logger.Error("failed to redact stored settings snapshots", "err", err)
+		} else if n > 0 {
+			logger.Info("redacted secrets in stored settings snapshots", "snapshots", n)
+		}
 		snapshotCollector := settings.NewSnapshotCollector(settings.SnapshotConfig{
 			Enabled:           cfg.SettingsSnapshot.Enabled,
 			ScheduledInterval: cfg.SettingsSnapshot.ScheduledInterval,
