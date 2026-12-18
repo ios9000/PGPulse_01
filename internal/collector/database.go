@@ -13,7 +13,7 @@ const dbStatementTimeout = "60s"
 //
 //   - Tier: database
 //   - Question: Inside each database, which tables and indexes are bloated, unused, oversized or overdue for vacuum, and which sequences are close to exhaustion?
-//   - Views: pg_class, pg_namespace, pg_stats, pg_index, pg_inherits, pg_sequences, pg_stat_user_tables, pg_statio_user_tables, pg_stat_user_indexes, pg_stat_user_functions, pg_largeobject, pg_largeobject_metadata, pg_subscription, pg_subscription_rel
+//   - Views: pg_class, pg_namespace, pg_stats, pg_index, pg_inherits, pg_sequences, pg_stat_user_tables, pg_statio_user_tables, pg_stat_user_indexes, pg_stat_user_functions, pg_largeobject_metadata, pg_table_size('pg_largeobject'), pg_subscription, pg_subscription_rel
 //   - Collection: per-database, every 5 minutes (DBRunner), with a 60s statement_timeout
 //   - PG versions: 14+ (no version gate; logical replication status degrades to 0 when pg_subscription is unreadable)
 type DatabaseCollector struct{}
@@ -700,12 +700,17 @@ func collectPartitions(ctx context.Context, q Queryer, dbName string) ([]MetricP
 	return points, rows.Err()
 }
 
-// collectLargeObjectSizes reports the total size of large objects.
+// collectLargeObjectSizes reports how many large objects exist and how much
+// disk they occupy.
+//
+// pg_largeobject is readable by superusers only, so the size is taken from
+// pg_table_size(), which needs no privilege on the table and does not scan it.
+// The value is on-disk bytes (data pages plus free space map), not the sum of
+// the logical object lengths. The pg_largeobject index is not included.
 func collectLargeObjectSizes(ctx context.Context, q Queryer, dbName string) ([]MetricPoint, error) {
 	const loSQL = `
-		SELECT COALESCE(SUM(pg_largeobject_metadata.oid::text::bigint), 0) AS lo_count,
-		       COALESCE((SELECT SUM(length(data)) FROM pg_largeobject), 0) AS lo_total_bytes
-		FROM pg_largeobject_metadata`
+		SELECT (SELECT COUNT(*) FROM pg_largeobject_metadata) AS lo_count,
+		       pg_table_size('pg_catalog.pg_largeobject'::regclass) AS lo_total_bytes`
 
 	row := q.QueryRow(ctx, loSQL)
 	var loCount, loTotalBytes int64

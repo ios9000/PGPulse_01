@@ -32,6 +32,9 @@ func newTestDB(t *testing.T, pgVersion string, opts ...testcontainers.ContainerC
 		postgres.WithDatabase("testdb"),
 		postgres.WithUsername("testuser"),
 		postgres.WithPassword("testpass"),
+		// Wait for the server to finish its init restart; without this the
+		// first connection races the temporary bootstrap server.
+		postgres.BasicWaitStrategies(),
 	}
 	baseOpts = append(baseOpts, opts...)
 

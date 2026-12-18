@@ -102,13 +102,17 @@ cp config.sample.yaml pgpulse.yml   # configs/pgpulse.example.yml is a fuller ex
 ```sql
 CREATE ROLE pgpulse_monitor LOGIN PASSWORD 'your_password';
 GRANT pg_monitor TO pgpulse_monitor;
--- Optional: OS metrics over SQL (os_metrics.method: sql, the default) read /proc with pg_read_file()
+-- Optional: OS metrics over SQL (os_metrics.method: sql, the default) read /proc with pg_read_file().
+-- Both grants are needed; the same two also add the hostname and OS name to the server panel.
 GRANT pg_read_server_files TO pgpulse_monitor;
+GRANT EXECUTE ON FUNCTION pg_read_file(text) TO pgpulse_monitor;
 -- Optional: cancel or terminate sessions from the UI
 GRANT pg_signal_backend TO pgpulse_monitor;
 ```
 
-For OS metrics without `pg_read_server_files`, run the Linux agent (`cmd/pgpulse-agent`) on the database host. Then set `os_metrics.method: agent` and the instance's `agent_url`.
+`pg_monitor` alone is enough for every PostgreSQL metric. Without the two optional file-read grants PGPulse logs one warning per instance, reports no OS metrics over SQL, and checks again every 10 minutes, so a grant added later is picked up without a restart. The [conformance matrix](docs/conformance/README.md) records this for PostgreSQL 14 to 18.
+
+For OS metrics without the file-read grants, run the Linux agent (`cmd/pgpulse-agent`) on the database host. Then set `os_metrics.method: agent` and the instance's `agent_url`.
 
 ## Download
 

@@ -101,7 +101,6 @@ links to postgresql.org and similar sites, which are rendered as links only and 
 | `pg_signal_backend` | Cancel / terminate session buttons (non-superuser sessions only) | `README.md:107-108`; `internal/api/session_actions.go:94-101` |
 | `pg_stat_statements` extension created by a DBA (and listed in `shared_preload_libraries`) | Statement collectors and snapshots. PGPulse never runs `CREATE EXTENSION`. | `internal/statements/capture.go:178-189`; `docs/desktop/DESKTOP_USER_GUIDE.md:258` |
 | `SELECT` on application tables (e.g. `pg_read_all_data`) | Only if the EXPLAIN / plan-capture features must work on application queries; EXPLAIN checks table privileges. Not documented elsewhere. | `internal/api/explain.go:80`; `internal/api/plan_handlers.go:171-174` |
-| `SELECT ON pg_largeobject` | Only for the `large_object_sizes` per-database metric; without it that sub-collector logs a permission error and the rest continue. | **[tested]** log line `large_object_sizes scan: ERROR: permission denied for table pg_largeobject`; `internal/collector/database.go` |
 
 Minimal role for a vetted deployment (no OS metrics over SQL, no session actions):
 
@@ -119,8 +118,10 @@ every `pg_read_file` call fails with `permission denied for function pg_read_fil
 
 **[tested]** `pg_read_server_files` alone is **not** enough — `pg_read_file` still fails with
 `permission denied for function pg_read_file`. `EXECUTE` alone fails with `absolute path not allowed`. Both together
-are required. `README.md:105-106` lists only `pg_read_server_files`; `docs/desktop/DESKTOP_SETUP_GUIDE.md:73-78`
-describes the EXECUTE grant as Ubuntu/Debian-specific, but it is required on upstream PostgreSQL 11+ generally.
+are required. `README.md` and `docs/desktop/DESKTOP_SETUP_GUIDE.md` list both grants. Without them `os_sql` logs one
+warning, issues a single denied probe and re-probes every 10 minutes; `server_info` omits the hostname and OS labels.
+Large object size comes from `pg_table_size('pg_largeobject')`, so no grant on `pg_largeobject` is needed.
+`docs/conformance/README.md` records both the `pg_monitor`-only and the with-grants run on PostgreSQL 14 to 18.
 
 ### 2.3 Superuser and write privileges
 

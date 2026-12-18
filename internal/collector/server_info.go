@@ -32,6 +32,7 @@ var backupStateGate = version.Gate{
 //   - Views: pg_postmaster_start_time(), pg_is_in_backup() (14 only), pg_database (datfrozenxid, datminmxid), pg_read_file('/etc/hostname'), pg_read_file('/etc/os-release')
 //   - Collection: 300s (low group)
 //   - PG versions: 14 / 15+ via backupStateGate (pg_is_in_backup() was removed in 15; is_in_backup reports 0 there)
+//   - Privileges: pg_monitor; hostname and OS labels additionally need pg_read_server_files plus EXECUTE on pg_read_file(text) and are omitted without them
 //
 // Recovery state comes from InstanceContext, which the orchestrator queries once per cycle.
 type ServerInfoCollector struct {
@@ -113,15 +114,19 @@ func (c *ServerInfoCollector) Collect(ctx context.Context, conn *pgx.Conn, ic In
 		points = append(points, c.point("server.multixact_pct", multixactPct, nil))
 	}
 
-	// Hostname — read via pg_read_file (graceful failure).
+	// Hostname and OS distribution are optional: they need pg_read_server_files
+	// plus EXECUTE on pg_read_file(text). Without the grants both labels are
+	// simply absent; the second read is skipped once the first is denied.
 	hostname, err := readServerFile(ctx, conn, "/etc/hostname")
 	if err == nil {
 		points = append(points, c.point("server.hostname", 0, map[string]string{
 			"hostname": strings.TrimSpace(hostname),
 		}))
 	}
+	if isPermissionDenied(err) {
+		return points, nil
+	}
 
-	// OS distribution — read via pg_read_file (graceful failure).
 	osRelease, err := readServerFile(ctx, conn, "/etc/os-release")
 	if err == nil {
 		rel := agent.ParseOSRelease(osRelease)

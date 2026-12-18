@@ -22,7 +22,47 @@ const (
 	StatusOK   = "ok"   // Collect returned no error and every traced statement succeeded.
 	StatusWarn = "warn" // Collect returned nil, but at least one statement failed (error swallowed by the collector).
 	StatusFail = "fail" // Collect returned an error.
+	// StatusDegraded: Collect returned nil and the only failed statements are
+	// permission denials for an optional grant listed in optionalGrants. This is
+	// the designed behaviour of that collector on a pg_monitor-only role.
+	StatusDegraded = "degraded"
 )
+
+// Path values: which variant of a collector run a CollectorResult records.
+const (
+	PathPrimary = "primary" // InstanceContext.IsRecovery=false, pg_monitor-only role
+	PathStandby = "standby" // InstanceContext.IsRecovery=true, pg_monitor-only role
+	PathGrants  = "grants"  // primary path, role that also holds the optional grants
+)
+
+// OptionalGrant documents a privilege beyond pg_monitor that a collector uses
+// when present and does without when absent.
+type OptionalGrant struct {
+	Grant   string // SQL the operator runs, as documented in README.md
+	Without string // what the collector reports on a pg_monitor-only role
+}
+
+// fileReadGrant is the documented optional grant for pg_read_file() on absolute paths.
+const fileReadGrant = "GRANT pg_read_server_files TO pgpulse_monitor; " +
+	"GRANT EXECUTE ON FUNCTION pg_read_file(text) TO pgpulse_monitor;"
+
+// optionalGrants lists the collectors that are allowed to hit "permission
+// denied" (SQLSTATE 42501) on a pg_monitor-only role. Each is run a second time
+// as GrantsRole, which holds the grant, and must then be fully ok. A privilege
+// error from any collector not listed here is reported as a failure.
+var optionalGrants = map[string]OptionalGrant{
+	"os_sql": {
+		Grant:   fileReadGrant,
+		Without: "no OS metrics; one probe of pg_read_file() is denied, then the collector backs off for 10 minutes",
+	},
+	"server_info": {
+		Grant:   fileReadGrant,
+		Without: "all server metrics except the hostname and OS labels",
+	},
+}
+
+// GrantsRole is the fixture role holding pg_monitor plus every optional grant.
+const GrantsRole = "pgpulse_monitor_files"
 
 // Statement is one SQL statement a collector executed, as seen by the pgx tracer.
 type Statement struct {
@@ -35,7 +75,7 @@ type Statement struct {
 // CollectorResult is the outcome of running one collector against one server.
 type CollectorResult struct {
 	Name       string      `json:"name"`
-	Path       string      `json:"path"` // "primary" or "standby" (InstanceContext.IsRecovery the collector was given)
+	Path       string      `json:"path"` // PathPrimary, PathStandby or PathGrants
 	Status     string      `json:"status"`
 	Error      string      `json:"error,omitempty"`
 	Points     int         `json:"points"`
@@ -178,6 +218,8 @@ type Target struct {
 	Label string // e.g. "pg14"
 	DSN   string // admin-free DSN for the pgpulse_monitor role, database "postgres"
 	DBDSN string // same, database "conformance" (per-database collector)
+	// GrantsDSN connects as GrantsRole (pg_monitor plus the optional grants).
+	GrantsDSN string
 }
 
 // runner executes the collectors against a target.
@@ -244,7 +286,14 @@ func (h *runner) run(ctx context.Context, t Target) ServerResult {
 		res.Collectors = append(res.Collectors, h.runOne(ctx, t.DSN, c, ic, pathName(ic)))
 		if standbyPathCollectors[c.Name()] && !ic.IsRecovery {
 			res.Collectors = append(res.Collectors,
-				h.runOne(ctx, t.DSN, c, collector.InstanceContext{IsRecovery: true}, "standby"))
+				h.runOne(ctx, t.DSN, c, collector.InstanceContext{IsRecovery: true}, PathStandby))
+		}
+	}
+	// Collectors with an optional grant run again, as a role that holds it, on a
+	// fresh instance so no back-off state carries over from the denied run.
+	for _, c := range instanceCollectors(t.Label, v) {
+		if _, ok := optionalGrants[c.Name()]; ok {
+			res.Collectors = append(res.Collectors, h.runOne(ctx, t.GrantsDSN, c, ic, PathGrants))
 		}
 	}
 	res.Collectors = append(res.Collectors, h.runDatabase(ctx, t.DBDSN, ic))
@@ -254,9 +303,9 @@ func (h *runner) run(ctx context.Context, t Target) ServerResult {
 
 func pathName(ic collector.InstanceContext) string {
 	if ic.IsRecovery {
-		return "standby"
+		return PathStandby
 	}
-	return "primary"
+	return PathPrimary
 }
 
 func finish(r *CollectorResult, collectErr error, stmts []Statement, start time.Time) {
@@ -268,11 +317,22 @@ func finish(r *CollectorResult, collectErr error, stmts []Statement, start time.
 		r.Error = collectErr.Error()
 	default:
 		r.Status = StatusOK
+		failed, denied := 0, 0
 		for _, s := range stmts {
 			if s.Error != "" {
-				r.Status = StatusWarn
-				break
+				failed++
+				if category(s.Error) == categoryPrivilege {
+					denied++
+				}
 			}
+		}
+		_, optional := optionalGrants[r.Name]
+		switch {
+		case failed == 0:
+		case optional && r.Path != PathGrants && denied == failed:
+			r.Status = StatusDegraded
+		default:
+			r.Status = StatusWarn
 		}
 	}
 }
@@ -329,7 +389,7 @@ func (h *runner) runDatabase(ctx context.Context, dsn string, ic collector.Insta
 // runStatementsCapture runs statements.SnapshotCapturer.CaptureInstance, the
 // other consumer of a version.Gate (pgssGate) against monitored instances.
 func (h *runner) runStatementsCapture(ctx context.Context, dsn string) CollectorResult {
-	r := CollectorResult{Name: "statements_snapshot", Path: "primary"}
+	r := CollectorResult{Name: "statements_snapshot", Path: PathPrimary}
 	rec := &recorder{}
 	pcfg, err := pgxpool.ParseConfig(dsn)
 	if err != nil {
