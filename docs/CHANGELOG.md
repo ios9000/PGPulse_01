@@ -1,3 +1,19 @@
+## [M16] — 2026-12-24 — `EXPLAIN ANALYZE` no longer calls functions with side effects
+
+Closes the limitation left by security fix 4 (finding 3.2 of `docs/security/REVIEW-2026-11.md`).
+
+### Changed
+- `POST /instances/{id}/explain` with `analyze: true` refuses a query that reaches a `VOLATILE` function, with `400 side_effect_function` and the function names. This covers `pg_terminate_backend`, `pg_reload_conf`, `pg_read_file`, `dblink` and any other function PostgreSQL allows to have side effects, which the read-only transaction did not stop. Without `analyze` the query is not executed, so the plan is still returned.
+- The check lets PostgreSQL parse the query: it creates a temporary view over it in a transaction that is rolled back and reads the functions from the stored parse tree. It sees functions behind operators, aggregates and views the query selects from. Each `analyze` request therefore uses one transaction ID on the monitored server.
+- `random`, `clock_timestamp`, `timeofday`, `gen_random_uuid`, `random_normal`, `uuidv4` and `uuidv7` stay allowed.
+- On a standby, or when the monitoring role has no `TEMP` privilege on the database, the view cannot be created. There the query text is searched for the name of every volatile function. This refuses more than necessary (a column or string with such a name is enough) and does not see operators or views.
+
+### Known limitation
+- A function declared `STABLE` or `IMMUTABLE` that has side effects anyway is not detected, nor is a call made inside another function's body, by a row-level security policy or through a foreign table. All of these need an object that already exists on the monitored server; `/explain` cannot create one.
+- A query that selects from a non-system view built on a volatile function is refused with `analyze`. `pg_stat_statements` is such a view.
+
+---
+
 ## [M16 metric retention] — 2026-12-24 — `storage.retention_days` deletes old metrics
 
 ### Fixed
