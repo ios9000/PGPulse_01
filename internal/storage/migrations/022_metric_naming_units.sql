@@ -43,6 +43,17 @@ LANGUAGE sql STABLE AS $$
 $$;
 
 -- 3. Stored metric points.
+--    PGPulse does not compress the metrics hypertable, but an operator may have.
+--    TimescaleDB refuses an UPDATE that has to decompress more than 100000 rows
+--    unless this limit is lifted; the setting lasts for this transaction only.
+--    Without TimescaleDB, or on a version that has no such setting, this is a no-op.
+DO $$
+BEGIN
+    PERFORM set_config('timescaledb.max_tuples_decompressed_per_dml_transaction', '0', true);
+EXCEPTION WHEN OTHERS THEN
+    NULL;
+END $$;
+
 UPDATE metrics
 SET metric = pg_temp.metric_key_current(metric)
 WHERE metric IN (SELECT old_key FROM metric_key_rename)

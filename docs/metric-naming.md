@@ -76,7 +76,10 @@ server pages read the PostgreSQL version from it; before, they asked for a key n
   `alert_rules`, `alert_history`, `ml_baseline_snapshots`, `remediation_recommendations`,
   `rca_incidents` and in the trigger bindings of `playbooks`. It runs once, on the first start
   after the upgrade, in one transaction. On a large `metrics` table the nine renamed keys are
-  rewritten row by row, so that start takes longer than usual.
+  rewritten row by row, so that start takes longer than usual (about 35,000 rows a second in a test
+  container). It works on plain PostgreSQL and on a TimescaleDB hypertable, including one whose
+  chunks an operator compressed; rewritten rows of compressed chunks stay uncompressed until the
+  next compression run.
 - **API clients.** A retired key in a request still works: `GET /instances/{id}/metrics`,
   `/metrics/history`, `/metrics/{metric}/forecast`, the alert rule endpoints, the RCA analyze
   request and the playbook resolver translate it to the current key. `/metrics/history` answers
