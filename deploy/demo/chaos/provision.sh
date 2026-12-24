@@ -401,7 +401,7 @@ auth:
   enabled: true
   jwt_secret: "$(openssl rand -hex 32)"
   refresh_secret: "$(openssl rand -hex 32)"
-  seed_admin:
+  initial_admin:
     username: "${ADMIN_USER}"
     password: "${ADMIN_PASS}"
 

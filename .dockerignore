@@ -1,0 +1,12 @@
+.git
+.github
+.claude
+docs
+build
+web/node_modules
+web/dist
+**/*.tsbuildinfo
+deploy/demo
+deploy/helm
+deploy/nsis
+deploy/systemd

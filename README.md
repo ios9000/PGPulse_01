@@ -85,10 +85,20 @@ cp config.sample.yaml pgpulse.yml   # configs/pgpulse.example.yml is a fuller ex
 - **Storage:** PGPulse applies its own migrations to the `storage.dsn` database on startup.
 - **Initial admin:** when auth is on and no users exist yet, the first start creates a `super_admin` from `auth.initial_admin` and logs `created initial admin user — change password immediately`.
 
-<!-- TODO(owner): the Docker Compose quick start is left out on purpose. deploy/docker does not work as committed:
-     the builder image is Go 1.23 while go.mod requires 1.25, there is no frontend build stage, and no config file
-     is mounted, so the container exits on start. Fix it, then add:
-     docker compose -f deploy/docker/docker-compose.yml up -d -->
+### Docker Compose
+
+Runs the server together with one TimescaleDB container, which holds PGPulse's storage and is also the first monitored instance. Needs Docker Compose 2.23.1 or newer.
+
+```bash
+cd deploy/docker
+cp .env.example .env     # set the four values; the file explains each
+docker compose up -d --build
+```
+
+Then open <http://localhost:8080> and sign in as `admin` with `PGPULSE_ADMIN_PASSWORD`.
+- Compose writes the server's config file from `.env`; there is no file to edit by hand. To change other settings, edit the `configs` block in `deploy/docker/docker-compose.yml`.
+- Collectors connect as `pgpulse_monitor`, a `pg_monitor` role created on first start. OS metrics are off in this setup.
+- Add your own servers under Administration → Instances, or in the `instances` list of the `configs` block.
 
 ### Command-line options
 
