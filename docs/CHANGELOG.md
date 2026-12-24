@@ -29,6 +29,31 @@ The standard is in `docs/metric-naming.md`: the tier comes first (`pg.`, `os.`, 
 - **Maintenance need forecasts:** the evaluator filtered on `datname` and `relname`, labels the per-database collectors do not write. It now filters on `database`, `schema` and `table` and reads history oldest first. Reindex forecasts convert the collector's bloat ratio (actual over expected size) to a fraction before comparing it with the 0.40 threshold.
 - **Docker (`deploy/docker`):** the builder image is `golang:1.25` to match `go.mod`, a frontend stage builds `web/dist`, and the server runs as a non-root user. Compose renders the server configuration from `deploy/docker/.env` (template `.env.example`: `POSTGRES_PASSWORD`, `PGPULSE_MONITOR_PASSWORD`, `PGPULSE_JWT_SECRET`, `PGPULSE_ADMIN_PASSWORD`), waits for a healthy database and creates a `pgpulse_monitor` role with `pg_monitor` for the collectors.
 - **Demo kit (`deploy/demo`):** `provision.sh` writes `auth.initial_admin`, the key the server reads, instead of `auth.seed_admin`.
+## [M16] — 2026-12-24 — `EXPLAIN ANALYZE` no longer calls functions with side effects
+
+Closes the limitation left by security fix 4 (finding 3.2 of `docs/security/REVIEW-2026-11.md`).
+
+### Changed
+- `POST /instances/{id}/explain` with `analyze: true` refuses a query that reaches a `VOLATILE` function, with `400 side_effect_function` and the function names. This covers `pg_terminate_backend`, `pg_reload_conf`, `pg_read_file`, `dblink` and any other function PostgreSQL allows to have side effects, which the read-only transaction did not stop. Without `analyze` the query is not executed, so the plan is still returned.
+- The check lets PostgreSQL parse the query: it creates a temporary view over it in a transaction that is rolled back and reads the functions from the stored parse tree. It sees functions behind operators, aggregates and views the query selects from. Each `analyze` request therefore uses one transaction ID on the monitored server.
+- `random`, `clock_timestamp`, `timeofday`, `gen_random_uuid`, `random_normal`, `uuidv4` and `uuidv7` stay allowed.
+- On a standby, or when the monitoring role has no `TEMP` privilege on the database, the view cannot be created. There the query text is searched for the name of every volatile function. This refuses more than necessary (a column or string with such a name is enough) and does not see operators or views.
+
+### Known limitation
+- A function declared `STABLE` or `IMMUTABLE` that has side effects anyway is not detected, nor is a call made inside another function's body, by a row-level security policy or through a foreign table. All of these need an object that already exists on the monitored server; `/explain` cannot create one.
+- A query that selects from a non-system view built on a volatile function is refused with `analyze`. `pg_stat_statements` is such a view.
+
+---
+
+## [M16 metric retention] — 2026-12-24 — `storage.retention_days` deletes old metrics
+
+### Fixed
+- `storage.retention_days` was read from the config but nothing used it, so the `metrics` table grew without limit. The server now deletes metric data older than the setting, once at startup and then every hour.
+- On a TimescaleDB hypertable, chunks that are entirely older than the cutoff are dropped and the rest of the boundary chunk is deleted. On plain PostgreSQL, rows are deleted in batches of 50,000.
+
+### Upgrade note
+- **The first start after the upgrade deletes every metric point older than `storage.retention_days` (default 30).** To keep older data, raise the value before upgrading, or set it to `-1` to keep everything.
+- On plain PostgreSQL the deleted space is reused after autovacuum but is not returned to the operating system.
 
 ---
 

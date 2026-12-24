@@ -135,3 +135,33 @@ func TestHandleExplain_RefusesWritesBeforeConnecting(t *testing.T) {
 		t.Errorf("connection attempts for an allowed statement = %d, want 1", n)
 	}
 }
+
+func TestExplainVolatileNamesIn(t *testing.T) {
+	names := []string{"pg_terminate_backend", "pg_reload_conf", "nextval", "My Func"}
+	tests := []struct {
+		query string
+		want  []string
+	}{
+		{"SELECT 1", nil},
+		{"SELECT pg_terminate_backend(42)", []string{"pg_terminate_backend"}},
+		{"SELECT PG_Reload_Conf ()", []string{"pg_reload_conf"}},
+		{`SELECT pg_catalog."pg_reload_conf"()`, []string{"pg_reload_conf"}},
+		{"SELECT pg_reload_conf/**/()", []string{"pg_reload_conf"}},
+		{`SELECT "My Func"()`, []string{"My Func"}},
+		{"SELECT nextval('s'), pg_reload_conf()", []string{"nextval", "pg_reload_conf"}},
+		// Whole words only: a longer identifier is a different name.
+		{"SELECT nextval_log, my_pg_reload_conf FROM t", nil},
+		{"SELECT pg_reload_conf2()", nil},
+		// The raw text is searched, so a string literal is enough.
+		{"SELECT 'pg_reload_conf'", []string{"pg_reload_conf"}},
+		// A Unicode-escaped identifier can hide a name.
+		{`SELECT U&"pg\005freload_conf"()`, []string{`Unicode-escaped identifier (U&"...")`}},
+		{`SELECT u&"pg_reload_conf"()`, []string{`Unicode-escaped identifier (U&"...")`, "pg_reload_conf"}},
+	}
+	for _, tt := range tests {
+		got := explainVolatileNamesIn(tt.query, names)
+		if strings.Join(got, "|") != strings.Join(tt.want, "|") {
+			t.Errorf("explainVolatileNamesIn(%q) = %q, want %q", tt.query, got, tt.want)
+		}
+	}
+}

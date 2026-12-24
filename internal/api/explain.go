@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"strings"
@@ -92,11 +93,18 @@ func checkExplainQuery(query string) error {
 // EXPLAIN ANALYZE SELECT ... INTO creates its table inside the transaction, and
 // only the rollback removes it, so the rollback is a control and not a tidy-up.
 // Neither stops functions with effects outside the transaction
-// (pg_terminate_backend, pg_reload_conf); with ANALYZE those are still called,
-// which is why the endpoint stays behind instance_management.
+// (pg_terminate_backend, pg_reload_conf). With ANALYZE those would be called,
+// so checkExplainSideEffects refuses a query that reaches a VOLATILE function
+// before anything is executed.
 func runExplain(ctx context.Context, conn *pgx.Conn, query string, analyze, buffers bool) ([]byte, error) {
 	if err := checkExplainQuery(query); err != nil {
 		return nil, err
+	}
+
+	if analyze {
+		if err := checkExplainSideEffects(ctx, conn, query); err != nil {
+			return nil, err
+		}
 	}
 
 	tx, err := conn.BeginTx(ctx, pgx.TxOptions{AccessMode: pgx.ReadOnly})
@@ -113,8 +121,8 @@ func runExplain(ctx context.Context, conn *pgx.Conn, query string, analyze, buff
 	}
 
 	// The query text cannot be a bind parameter: EXPLAIN takes a statement,
-	// not a value. The allow-list, the READ ONLY transaction and the
-	// instance_management gate are the controls.
+	// not a value. The allow-list, the side-effect check, the READ ONLY
+	// transaction and the instance_management gate are the controls.
 	opts := []string{"FORMAT JSON"}
 	if analyze {
 		opts = append(opts, "ANALYZE")
@@ -200,6 +208,11 @@ func (s *APIServer) handleExplain(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		s.logger.WarnContext(ctx, "explain failed",
 			"user", username, "instance_id", instanceID, "database", req.Database, "error", err)
+		var volatile *explainVolatileError
+		if errors.As(err, &volatile) {
+			writeError(w, http.StatusBadRequest, "side_effect_function", err.Error())
+			return
+		}
 		writeError(w, http.StatusUnprocessableEntity, "explain_error", err.Error())
 		return
 	}
