@@ -11,17 +11,26 @@ import (
 	"github.com/ios9000/PGPulse_01/internal/collector"
 )
 
-// operationMetrics maps Core 4 operation types to their progress metric prefix
-// and the work-done field name (C8).
+// operationMetrics maps Core 4 operation types to their completion metric and
+// work-done metric (C8). The keys must match what the progress collectors
+// store, including the "pg." prefix added by collector.Base.
 var operationMetrics = map[string]struct {
 	completionMetric string
 	workDoneField    string
 }{
-	"vacuum":      {completionMetric: "progress.vacuum.completion_pct", workDoneField: "progress.vacuum.heap_blks_vacuumed"},
-	"analyze":     {completionMetric: "progress.analyze.completion_pct", workDoneField: "progress.analyze.sample_blks_scanned"},
-	"create_index": {completionMetric: "progress.create_index.completion_pct", workDoneField: "progress.create_index.blocks_done"},
-	"basebackup":  {completionMetric: "progress.basebackup.completion_pct", workDoneField: "progress.basebackup.backup_streamed"},
+	"vacuum":       {completionMetric: "pg.progress.vacuum.completion_pct", workDoneField: "pg.progress.vacuum.heap_blks_vacuumed"},
+	"analyze":      {completionMetric: "pg.progress.analyze.completion_pct", workDoneField: "pg.progress.analyze.sample_blks_scanned"},
+	"create_index": {completionMetric: "pg.progress.create_index.completion_pct", workDoneField: "pg.progress.create_index.blocks_done"},
+	"basebackup":   {completionMetric: "pg.progress.basebackup.completion_pct", workDoneField: "pg.progress.basebackup.backup_streamed"},
 }
+
+// minProgressLookback is how far back the tracker looks for progress points.
+// The progress collectors run in the medium frequency group (60s by default),
+// far less often than the tracker polls, so the lookback has to span more than
+// two collection cycles: otherwise a running operation drops out of view
+// between collections and is finalized after a few seconds. Instances with a
+// medium interval above about 75s need a longer lookback than this.
+const minProgressLookback = 150 * time.Second
 
 // OperationTracker is a background goroutine that monitors progress metrics
 // to detect when maintenance operations start and complete.
@@ -31,6 +40,7 @@ type OperationTracker struct {
 	connProv      InstanceConnProvider
 	logger        *slog.Logger
 	pollInterval  time.Duration
+	lookback      time.Duration
 	windowSize    int
 
 	mu        sync.RWMutex
@@ -52,7 +62,12 @@ func NewOperationTracker(
 	if windowSize == 0 {
 		windowSize = 10
 	}
+	lookback := 2 * pollInterval
+	if lookback < minProgressLookback {
+		lookback = minProgressLookback
+	}
 	return &OperationTracker{
+		lookback:      lookback,
 		metricStore:   metricStore,
 		forecastStore: forecastStore,
 		connProv:      connProv,
@@ -113,7 +128,7 @@ func (t *OperationTracker) tick(ctx context.Context) {
 	for opType, meta := range operationMetrics {
 		points, err := t.metricStore.Query(ctx, collector.MetricQuery{
 			Metric: meta.completionMetric,
-			Start:  now.Add(-2 * t.pollInterval),
+			Start:  now.Add(-t.lookback),
 			End:    now,
 		})
 		if err != nil {
@@ -124,13 +139,17 @@ func (t *OperationTracker) tick(ctx context.Context) {
 		// Also query work-done metric.
 		workPoints, _ := t.metricStore.Query(ctx, collector.MetricQuery{
 			Metric: meta.workDoneField,
-			Start:  now.Add(-2 * t.pollInterval),
+			Start:  now.Add(-t.lookback),
 			End:    now,
 		})
-		workByKey := make(map[string]float64)
+		// The store returns points in no guaranteed order (PGStore is newest
+		// first), so keep the newest point per operation explicitly.
+		workByKey := make(map[string]collector.MetricPoint)
 		for _, wp := range workPoints {
 			wk := wp.InstanceID + ":" + wp.Labels["pid"]
-			workByKey[wk] = wp.Value
+			if prev, ok := workByKey[wk]; !ok || wp.Timestamp.After(prev.Timestamp) {
+				workByKey[wk] = wp
+			}
 		}
 
 		for _, p := range points {
@@ -140,18 +159,18 @@ func (t *OperationTracker) tick(ctx context.Context) {
 			}
 			instanceID := p.InstanceID
 			key := fmt.Sprintf("%s:%s:%s", instanceID, pid, opType)
-
-			workKey := instanceID + ":" + pid
-			workDone := workByKey[workKey]
+			if prev, ok := currentOps[key]; ok && !p.Timestamp.After(prev.timestamp) {
+				continue
+			}
 
 			currentOps[key] = &currentOp{
 				instanceID: instanceID,
 				pid:        atoi(pid),
 				opType:     opType,
 				database:   p.Labels["datname"],
-				table:      p.Labels["relname"],
+				table:      p.Labels["table_name"],
 				pctDone:    p.Value,
-				workDone:   workDone,
+				workDone:   workByKey[instanceID+":"+pid].Value,
 				phase:      p.Labels["phase"],
 				timestamp:  p.Timestamp,
 			}
@@ -166,6 +185,9 @@ func (t *OperationTracker) tick(ctx context.Context) {
 		if existing, ok := t.activeOps[key]; ok {
 			// Update existing.
 			existing.MissedPolls = 0
+			if !cop.timestamp.After(existing.LastSeenAt) {
+				continue // No new collection since the last tick.
+			}
 			existing.LastSeenAt = cop.timestamp
 			appendSample(existing, ProgressSample{
 				Timestamp: cop.timestamp,

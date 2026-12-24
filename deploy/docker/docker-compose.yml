@@ -1,4 +1,14 @@
-version: "3.8"
+# PGPulse quick start: the server plus one TimescaleDB container that holds
+# PGPulse's own storage and is also the first monitored instance.
+#
+#   cd deploy/docker
+#   cp .env.example .env      # then set the four values
+#   docker compose up -d --build
+#   open http://localhost:8080
+#
+# Needs Docker Compose 2.23.1 or newer (inline `configs.content`).
+
+name: pgpulse
 
 services:
   pgpulse:
@@ -8,24 +18,60 @@ services:
     ports:
       - "8080:8080"
     depends_on:
-      - postgres
-    environment:
-      PGPULSE_DB_PASSWORD: "${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}"
+      postgres:
+        condition: service_healthy
+    configs:
+      - source: pgpulse_config
+        target: /etc/pgpulse/pgpulse.yml
+    restart: unless-stopped
     networks:
       - pgpulse-net
 
   postgres:
     image: timescale/timescaledb:latest-pg16
-    ports:
-      - "5432:5432"
+    command: ["postgres", "-c", "shared_preload_libraries=timescaledb,pg_stat_statements"]
     environment:
       POSTGRES_DB: pgpulse
       POSTGRES_USER: pgpulse
-      POSTGRES_PASSWORD: "${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}"
+      POSTGRES_PASSWORD: "${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in deploy/docker/.env}"
+      PGPULSE_MONITOR_PASSWORD: "${PGPULSE_MONITOR_PASSWORD:?Set PGPULSE_MONITOR_PASSWORD in deploy/docker/.env}"
     volumes:
       - pgdata:/var/lib/postgresql/data
+      - ./initdb/10-pgpulse-monitor.sh:/docker-entrypoint-initdb.d/10-pgpulse-monitor.sh:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U pgpulse -d pgpulse"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
     networks:
       - pgpulse-net
+
+# The server reads its settings from a config file. Compose renders this one
+# from .env, so no file has to be written by hand. Passwords go into DSNs in
+# key=value form: avoid spaces, quotes and backslashes in them.
+configs:
+  pgpulse_config:
+    content: |
+      server:
+        listen: ":8080"
+      storage:
+        dsn: "host=postgres port=5432 dbname=pgpulse user=pgpulse password=${POSTGRES_PASSWORD} sslmode=disable"
+        use_timescaledb: true
+      auth:
+        enabled: true
+        jwt_secret: "${PGPULSE_JWT_SECRET:?Set PGPULSE_JWT_SECRET in deploy/docker/.env (openssl rand -hex 32)}"
+        initial_admin:
+          username: "admin"
+          password: "${PGPULSE_ADMIN_PASSWORD:?Set PGPULSE_ADMIN_PASSWORD in deploy/docker/.env}"
+      os_metrics:
+        method: "disabled"
+      instances:
+        - id: "pgpulse-db"
+          name: "PGPulse storage database"
+          dsn: "host=postgres port=5432 dbname=postgres user=pgpulse_monitor password=${PGPULSE_MONITOR_PASSWORD} sslmode=disable"
+          enabled: true
+          max_conns: 3
 
 networks:
   pgpulse-net:

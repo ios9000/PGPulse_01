@@ -3,6 +3,7 @@ package forecast
 import (
 	"context"
 	"log/slog"
+	"sort"
 	"time"
 
 	"github.com/ios9000/PGPulse_01/internal/collector"
@@ -133,7 +134,7 @@ func (e *NeedEvaluator) evaluateVacuum(ctx context.Context, instanceID string, t
 
 	// Query dead_tuples history.
 	metricKey := "pg.db.vacuum.dead_tuples"
-	points := e.queryMetricHistory(ctx, instanceID, metricKey, t.Database, t.Table)
+	points := e.queryMetricHistory(ctx, instanceID, metricKey, t)
 
 	if len(points) < e.cfg.MinDataPoints {
 		base.Status = "insufficient_data"
@@ -189,7 +190,7 @@ func (e *NeedEvaluator) evaluateAnalyze(ctx context.Context, instanceID string, 
 	}
 
 	metricKey := "pg.db.vacuum.mod_since_analyze"
-	points := e.queryMetricHistory(ctx, instanceID, metricKey, t.Database, t.Table)
+	points := e.queryMetricHistory(ctx, instanceID, metricKey, t)
 
 	if len(points) < e.cfg.MinDataPoints {
 		base.Status = "insufficient_data"
@@ -242,16 +243,20 @@ func (e *NeedEvaluator) evaluateReindexBatch(ctx context.Context, instanceID str
 		return nil
 	}
 
-	// Group by database:table, take latest value.
+	// Group by database:table, take latest value. Labels are the ones the
+	// per-database collectors write: "database", "schema", "table".
 	type tableKey struct{ db, table string }
-	latest := make(map[tableKey]float64)
+	latest := make(map[tableKey]collector.MetricPoint)
 	for _, p := range points {
-		k := tableKey{db: p.Labels["datname"], table: p.Labels["relname"]}
-		latest[k] = p.Value
+		k := tableKey{db: p.Labels["database"], table: p.Labels["table"]}
+		if prev, ok := latest[k]; !ok || p.Timestamp.After(prev.Timestamp) {
+			latest[k] = p
+		}
 	}
 
 	var forecasts []MaintenanceForecast
-	for k, ratio := range latest {
+	for k, lp := range latest {
+		ratio := bloatFraction(lp.Value)
 		f := MaintenanceForecast{
 			InstanceID:     instanceID,
 			Database:       k.db,
@@ -276,6 +281,17 @@ func (e *NeedEvaluator) evaluateReindexBatch(ctx context.Context, instanceID str
 	return forecasts
 }
 
+// bloatFraction converts the collector's bloat ratio (actual pages / expected
+// pages, so 1.0 means no bloat and 2.0 means twice the expected size) into the
+// fraction of the relation that is bloat (0.0 to 1.0), which is the unit of
+// the reindex_bloat_threshold_* settings.
+func bloatFraction(ratio float64) float64 {
+	if ratio <= 1 {
+		return 0
+	}
+	return 1 - 1/ratio
+}
+
 // evaluateBasebackup evaluates basebackup need (C4: disabled when interval=0).
 func (e *NeedEvaluator) evaluateBasebackup(_ context.Context, instanceID string, now time.Time) MaintenanceForecast {
 	// C4: No pg.wal.bytes_rate metric exists. Return insufficient_data.
@@ -290,21 +306,30 @@ func (e *NeedEvaluator) evaluateBasebackup(_ context.Context, instanceID string,
 	}
 }
 
-// queryMetricHistory fetches metric data for a specific table over the lookback window.
-func (e *NeedEvaluator) queryMetricHistory(ctx context.Context, instanceID, metricKey, database, table string) []collector.MetricPoint {
+// queryMetricHistory fetches metric data for a specific table over the lookback
+// window, oldest first. Labels match what the per-database collectors write
+// ("database", "schema", "table").
+func (e *NeedEvaluator) queryMetricHistory(ctx context.Context, instanceID, metricKey string, t TableThresholds) []collector.MetricPoint {
 	now := time.Now()
+	labels := map[string]string{"database": t.Database, "table": t.Table}
+	if t.Schema != "" {
+		labels["schema"] = t.Schema
+	}
 	points, err := e.metricStore.Query(ctx, collector.MetricQuery{
 		InstanceID: instanceID,
 		Metric:     metricKey,
-		Labels:     map[string]string{"datname": database, "relname": table},
+		Labels:     labels,
 		Start:      now.Add(-e.cfg.LookbackWindow),
 		End:        now,
 	})
 	if err != nil {
 		e.logger.Debug("forecast: metric query failed",
-			"metric", metricKey, "database", database, "table", table, "err", err)
+			"metric", metricKey, "database", t.Database, "table", t.Table, "err", err)
 		return nil
 	}
+	// The store does not guarantee an order (PGStore is newest first); callers
+	// read the last point as the current value.
+	sort.SliceStable(points, func(i, j int) bool { return points[i].Timestamp.Before(points[j].Timestamp) })
 	return points
 }
 

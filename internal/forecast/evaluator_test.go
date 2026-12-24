@@ -3,6 +3,7 @@ package forecast
 import (
 	"context"
 	"log/slog"
+	"sort"
 	"testing"
 	"time"
 
@@ -17,13 +18,32 @@ type mockMetricStore struct {
 }
 
 func (m *mockMetricStore) Write(_ context.Context, _ []collector.MetricPoint) error { return nil }
-func (m *mockMetricStore) Close() error                                            { return nil }
+func (m *mockMetricStore) Close() error                                             { return nil }
 
+// Query mimics PGStore: it filters by labels and time range and returns the
+// newest points first.
 func (m *mockMetricStore) Query(_ context.Context, q collector.MetricQuery) ([]collector.MetricPoint, error) {
-	if m.points == nil {
-		return nil, nil
+	var out []collector.MetricPoint
+	for _, p := range m.points[q.Metric] {
+		if q.InstanceID != "" && p.InstanceID != q.InstanceID {
+			continue
+		}
+		if !q.Start.IsZero() && p.Timestamp.Before(q.Start) {
+			continue
+		}
+		match := true
+		for k, v := range q.Labels {
+			if p.Labels[k] != v {
+				match = false
+				break
+			}
+		}
+		if match {
+			out = append(out, p)
+		}
 	}
-	return m.points[q.Metric], nil
+	sort.SliceStable(out, func(i, j int) bool { return out[i].Timestamp.After(out[j].Timestamp) })
+	return out, nil
 }
 
 type mockThresholdQuerier struct {
@@ -68,6 +88,7 @@ func TestEvaluateVacuum_Predicted(t *testing.T) {
 
 	threshold := TableThresholds{
 		Database:             "mydb",
+		Schema:               "public",
 		Table:                "orders",
 		RelTuples:            10000,
 		AutovacuumEnabled:    true,
@@ -90,7 +111,7 @@ func TestEvaluateVacuum_Predicted(t *testing.T) {
 			InstanceID: "inst-1",
 			Metric:     "pg.db.vacuum.dead_tuples",
 			Value:      100 + float64(i*100),
-			Labels:     map[string]string{"datname": "mydb", "relname": "orders"},
+			Labels:     map[string]string{"database": "mydb", "schema": "public", "table": "orders"},
 			Timestamp:  now.Add(time.Duration(-3+i) * 5 * time.Minute),
 		}
 	}
@@ -130,15 +151,16 @@ func TestEvaluateVacuum_Overdue(t *testing.T) {
 
 	threshold := TableThresholds{
 		Database:             "mydb",
+		Schema:               "public",
 		Table:                "orders",
 		EffectiveVacuumLimit: 500,
 	}
 
 	// Dead tuples already above threshold.
 	points := []collector.MetricPoint{
-		{InstanceID: "inst-1", Metric: "pg.db.vacuum.dead_tuples", Value: 300, Labels: map[string]string{"datname": "mydb", "relname": "orders"}, Timestamp: now.Add(-10 * time.Minute)},
-		{InstanceID: "inst-1", Metric: "pg.db.vacuum.dead_tuples", Value: 400, Labels: map[string]string{"datname": "mydb", "relname": "orders"}, Timestamp: now.Add(-5 * time.Minute)},
-		{InstanceID: "inst-1", Metric: "pg.db.vacuum.dead_tuples", Value: 600, Labels: map[string]string{"datname": "mydb", "relname": "orders"}, Timestamp: now},
+		{InstanceID: "inst-1", Metric: "pg.db.vacuum.dead_tuples", Value: 300, Labels: map[string]string{"database": "mydb", "schema": "public", "table": "orders"}, Timestamp: now.Add(-10 * time.Minute)},
+		{InstanceID: "inst-1", Metric: "pg.db.vacuum.dead_tuples", Value: 400, Labels: map[string]string{"database": "mydb", "schema": "public", "table": "orders"}, Timestamp: now.Add(-5 * time.Minute)},
+		{InstanceID: "inst-1", Metric: "pg.db.vacuum.dead_tuples", Value: 600, Labels: map[string]string{"database": "mydb", "schema": "public", "table": "orders"}, Timestamp: now},
 	}
 
 	store := &mockMetricStore{
@@ -164,15 +186,16 @@ func TestEvaluateVacuum_NotNeeded(t *testing.T) {
 
 	threshold := TableThresholds{
 		Database:             "mydb",
+		Schema:               "public",
 		Table:                "orders",
 		EffectiveVacuumLimit: 500,
 	}
 
 	// Dead tuples decreasing (vacuum recently ran).
 	points := []collector.MetricPoint{
-		{InstanceID: "inst-1", Metric: "pg.db.vacuum.dead_tuples", Value: 300, Labels: map[string]string{"datname": "mydb", "relname": "orders"}, Timestamp: now.Add(-10 * time.Minute)},
-		{InstanceID: "inst-1", Metric: "pg.db.vacuum.dead_tuples", Value: 200, Labels: map[string]string{"datname": "mydb", "relname": "orders"}, Timestamp: now.Add(-5 * time.Minute)},
-		{InstanceID: "inst-1", Metric: "pg.db.vacuum.dead_tuples", Value: 100, Labels: map[string]string{"datname": "mydb", "relname": "orders"}, Timestamp: now},
+		{InstanceID: "inst-1", Metric: "pg.db.vacuum.dead_tuples", Value: 300, Labels: map[string]string{"database": "mydb", "schema": "public", "table": "orders"}, Timestamp: now.Add(-10 * time.Minute)},
+		{InstanceID: "inst-1", Metric: "pg.db.vacuum.dead_tuples", Value: 200, Labels: map[string]string{"database": "mydb", "schema": "public", "table": "orders"}, Timestamp: now.Add(-5 * time.Minute)},
+		{InstanceID: "inst-1", Metric: "pg.db.vacuum.dead_tuples", Value: 100, Labels: map[string]string{"database": "mydb", "schema": "public", "table": "orders"}, Timestamp: now},
 	}
 
 	store := &mockMetricStore{
@@ -195,14 +218,15 @@ func TestEvaluateVacuum_InsufficientData(t *testing.T) {
 
 	threshold := TableThresholds{
 		Database:             "mydb",
+		Schema:               "public",
 		Table:                "orders",
 		EffectiveVacuumLimit: 500,
 	}
 
 	// Only 2 data points — below min_data_points (3).
 	points := []collector.MetricPoint{
-		{InstanceID: "inst-1", Metric: "pg.db.vacuum.dead_tuples", Value: 100, Labels: map[string]string{"datname": "mydb", "relname": "orders"}, Timestamp: now.Add(-5 * time.Minute)},
-		{InstanceID: "inst-1", Metric: "pg.db.vacuum.dead_tuples", Value: 200, Labels: map[string]string{"datname": "mydb", "relname": "orders"}, Timestamp: now},
+		{InstanceID: "inst-1", Metric: "pg.db.vacuum.dead_tuples", Value: 100, Labels: map[string]string{"database": "mydb", "schema": "public", "table": "orders"}, Timestamp: now.Add(-5 * time.Minute)},
+		{InstanceID: "inst-1", Metric: "pg.db.vacuum.dead_tuples", Value: 200, Labels: map[string]string{"database": "mydb", "schema": "public", "table": "orders"}, Timestamp: now},
 	}
 
 	store := &mockMetricStore{
@@ -227,6 +251,7 @@ func TestEvaluateAnalyze_Predicted(t *testing.T) {
 
 	threshold := TableThresholds{
 		Database:              "mydb",
+		Schema:                "public",
 		Table:                 "orders",
 		RelTuples:             10000,
 		EffectiveAnalyzeLimit: 1050, // 50 + 0.1 * 10000
@@ -242,7 +267,7 @@ func TestEvaluateAnalyze_Predicted(t *testing.T) {
 			InstanceID: "inst-1",
 			Metric:     "pg.db.vacuum.mod_since_analyze",
 			Value:      100 + float64(i*50),
-			Labels:     map[string]string{"datname": "mydb", "relname": "orders"},
+			Labels:     map[string]string{"database": "mydb", "schema": "public", "table": "orders"},
 			Timestamp:  now.Add(time.Duration(-3+i) * 5 * time.Minute),
 		}
 	}
@@ -277,8 +302,8 @@ func TestEvaluateReindex_OverThreshold(t *testing.T) {
 		{
 			InstanceID: "inst-1",
 			Metric:     "pg.db.bloat.table_ratio",
-			Value:      0.55, // 55% bloat — above 40% threshold
-			Labels:     map[string]string{"datname": "mydb", "relname": "orders"},
+			Value:      2.2, // 2.2x expected size = 55% bloat, above the 40% threshold
+			Labels:     map[string]string{"database": "mydb", "schema": "public", "table": "orders"},
 			Timestamp:  now,
 		},
 	}
@@ -311,8 +336,8 @@ func TestEvaluateReindex_BelowThreshold(t *testing.T) {
 		{
 			InstanceID: "inst-1",
 			Metric:     "pg.db.bloat.table_ratio",
-			Value:      0.15, // 15% bloat — below 40% threshold and below 80% of threshold
-			Labels:     map[string]string{"datname": "mydb", "relname": "orders"},
+			Value:      1.2, // 1.2x expected size = 17% bloat, below 80% of the 40% threshold
+			Labels:     map[string]string{"database": "mydb", "schema": "public", "table": "orders"},
 			Timestamp:  now,
 		},
 	}
@@ -384,12 +409,12 @@ func TestEvaluateInstance_Integration(t *testing.T) {
 		ts := now.Add(time.Duration(-4+i) * 5 * time.Minute)
 		deadTuplePoints[i] = collector.MetricPoint{
 			InstanceID: "inst-1", Metric: "pg.db.vacuum.dead_tuples",
-			Value: 100 + float64(i*80), Labels: map[string]string{"datname": "mydb", "relname": "orders"},
+			Value: 100 + float64(i*80), Labels: map[string]string{"database": "mydb", "schema": "public", "table": "orders"},
 			Timestamp: ts,
 		}
 		modPoints[i] = collector.MetricPoint{
 			InstanceID: "inst-1", Metric: "pg.db.vacuum.mod_since_analyze",
-			Value: 50 + float64(i*30), Labels: map[string]string{"datname": "mydb", "relname": "orders"},
+			Value: 50 + float64(i*30), Labels: map[string]string{"database": "mydb", "schema": "public", "table": "orders"},
 			Timestamp: ts,
 		}
 	}
@@ -459,5 +484,22 @@ func TestComputeRate_SinglePoint(t *testing.T) {
 	})
 	if rate != 0 {
 		t.Errorf("rate = %f, want 0 for single point", rate)
+	}
+}
+
+func TestBloatFraction(t *testing.T) {
+	tests := []struct {
+		ratio float64
+		want  float64
+	}{
+		{0, 0},   // collector reports 0 when the expected size is unknown
+		{1, 0},   // no bloat
+		{2, 0.5}, // twice the expected size: half of it is bloat
+		{4, 0.75},
+	}
+	for _, tt := range tests {
+		if got := bloatFraction(tt.ratio); got != tt.want {
+			t.Errorf("bloatFraction(%v) = %v, want %v", tt.ratio, got, tt.want)
+		}
 	}
 }
