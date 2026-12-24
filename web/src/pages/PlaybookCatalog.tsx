@@ -27,7 +27,7 @@ export function PlaybookCatalog() {
     <div className="space-y-6">
       <div className="flex items-center justify-between">
         <PageHeader title="Playbooks" subtitle="Guided remediation workflows" />
-        {can('alert_management') && (
+        {can('instance_management') && (
           <Link
             to="/playbooks/new/edit"
             className="inline-flex items-center gap-2 rounded-md bg-pgp-accent px-3 py-2 text-sm font-medium text-white transition-colors hover:bg-pgp-accent/80"

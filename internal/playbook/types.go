@@ -93,6 +93,10 @@ type RunStep struct {
 	ExecutedAt    *time.Time      `json:"executed_at,omitempty"`
 	DurationMs    int             `json:"duration_ms,omitempty"`
 	ConfirmedBy   string          `json:"confirmed_by,omitempty"`
+	// Definition is the step as it was when the run started. Execution uses
+	// it instead of the playbook's current steps. Nil for runs that predate
+	// step pinning.
+	Definition *Step `json:"definition,omitempty"`
 }
 
 // InterpretationSpec defines how to interpret step results.
