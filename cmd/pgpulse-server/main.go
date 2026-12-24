@@ -178,6 +178,14 @@ func main() {
 		pinger = pgStore.Pool()
 		logger.Info("storage initialized with PostgreSQL")
 
+		// Metric retention: delete metric data older than storage.retention_days.
+		if cfg.Storage.RetentionDays > 0 {
+			go pgStore.RunRetention(ctx, cfg.Storage.RetentionDays)
+			logger.Info("metric retention worker started", "retention_days", cfg.Storage.RetentionDays)
+		} else {
+			logger.Info("metric retention disabled, metric data is kept indefinitely")
+		}
+
 		// Instance store: create and seed from YAML config.
 		instanceStore := storage.NewPGInstanceStore(pgPool)
 		seedInstancesFromConfig(ctx, instanceStore, cfg.Instances, logger)

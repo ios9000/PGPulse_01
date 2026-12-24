@@ -123,7 +123,9 @@ type ServerConfig struct {
 type StorageConfig struct {
 	DSN            string `koanf:"dsn"`
 	UseTimescaleDB bool   `koanf:"use_timescaledb"`
-	RetentionDays  int    `koanf:"retention_days"`
+	// RetentionDays is how many days of metric data to keep. 0 means the
+	// default (30); a negative value disables deletion.
+	RetentionDays int `koanf:"retention_days"`
 }
 
 // InstanceConfig holds configuration for a single monitored PostgreSQL instance.

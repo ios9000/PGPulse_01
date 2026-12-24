@@ -14,6 +14,18 @@ Closes the limitation left by security fix 4 (finding 3.2 of `docs/security/REVI
 
 ---
 
+## [M16 metric retention] — 2026-12-24 — `storage.retention_days` deletes old metrics
+
+### Fixed
+- `storage.retention_days` was read from the config but nothing used it, so the `metrics` table grew without limit. The server now deletes metric data older than the setting, once at startup and then every hour.
+- On a TimescaleDB hypertable, chunks that are entirely older than the cutoff are dropped and the rest of the boundary chunk is deleted. On plain PostgreSQL, rows are deleted in batches of 50,000.
+
+### Upgrade note
+- **The first start after the upgrade deletes every metric point older than `storage.retention_days` (default 30).** To keep older data, raise the value before upgrading, or set it to `-1` to keep everything.
+- On plain PostgreSQL the deleted space is reused after autovacuum but is not returned to the operating system.
+
+---
+
 ## [M16 security fix 6] — 2026-12-18 — secrets redacted in settings snapshots
 
 Finding 5.1 of `docs/security/REVIEW-2026-11.md`.

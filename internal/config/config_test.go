@@ -339,3 +339,22 @@ instances:
 		t.Errorf("Email.SendTimeoutSeconds = %d, want 10 (default)", cfg.Alerting.Email.SendTimeoutSeconds)
 	}
 }
+
+func TestLoad_NegativeRetentionDaysKept(t *testing.T) {
+	// A negative storage.retention_days disables metric deletion, so the
+	// default must not overwrite it.
+	path := writeTempYAML(t, `
+storage:
+  retention_days: -1
+instances:
+  - id: "minimal"
+    dsn: "postgres://user:pass@localhost/postgres"
+`)
+	cfg, err := Load(path)
+	if err != nil {
+		t.Fatalf("Load() error = %v", err)
+	}
+	if cfg.Storage.RetentionDays != -1 {
+		t.Errorf("RetentionDays = %d, want -1", cfg.Storage.RetentionDays)
+	}
+}

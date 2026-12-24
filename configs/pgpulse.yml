@@ -14,7 +14,7 @@ server:
 storage:
   dsn: "postgres://pgpulse:CHANGE_ME@localhost:5432/pgpulse?sslmode=disable"
   use_timescaledb: false  # set false for plain PostgreSQL (no hypertables)
-  retention_days: 30     # delete metric data older than this many days
+  retention_days: 30     # delete metric data older than this many days (-1 keeps everything)
 
 # Authentication — JWT-based auth and RBAC.
 # When disabled (default), all API endpoints are open (no token required).
