@@ -92,7 +92,7 @@ type EmailConfig struct {
 
 // AuthConfig holds JWT authentication settings.
 type AuthConfig struct {
-	Enabled         bool                `koanf:"enabled"`           // default false
+	Enabled         bool                `koanf:"enabled"`           // default: true when storage.dsn is set, false otherwise
 	JWTSecret       string              `koanf:"jwt_secret"`        // required when enabled
 	RefreshSecret   string              `koanf:"refresh_secret"`    // separate secret for refresh tokens; defaults to jwt_secret
 	AccessTokenTTL  time.Duration       `koanf:"access_token_ttl"`  // default 24h
