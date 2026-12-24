@@ -1,3 +1,37 @@
+## [M16 metric naming] — 2026-12-24 — one naming standard for metric keys
+
+The standard is in `docs/metric-naming.md`: the tier comes first (`pg.`, `os.`, `cluster.`), and the last segment carries its unit in one spelling. This closes the naming question parked in MW_01.
+
+### Changed (breaking for API clients that list keys)
+- **Nine keys are renamed.** `pg.cache.hit_ratio` is now `pg.cache.hit_pct` (the value is 0 to 100); `os.disk.read_bytes_per_sec` and `os.disk.write_bytes_per_sec` end in `_per_second`; `pg.db.vacuum.autovacuum_age_sec` and `autoanalyze_age_sec` end in `_seconds`; `pg.io.read_time`, `write_time`, `extend_time` and `fsync_time` end in `_time_ms`.
+- Migration `022_metric_naming_units.sql` renames the keys in stored metrics, alert rules, alert history, ML baselines, recommendations, RCA incidents and playbook trigger bindings, and moves leftover `pg.os.*` and `pg.cluster.*` rows to `os.*` and `cluster.*`. It runs on the first start after the upgrade; on a large `metrics` table that start takes longer.
+- A retired key still works in requests: the metrics, history and forecast endpoints, alert rules, RCA analyze and the playbook resolver translate it. `/metrics/history` answers under the name that was asked for. `/metrics/current` lists current names only.
+- `ml.metrics[].key` is translated on load, including keys written without `pg.`.
+- The server detail page shows "Blocked Sessions" in place of "Active Transactions", and the connection chart shows total connections; no collector stores the active and idle counts or an active transaction count as separate keys.
+
+### Added
+- `pg.server.version_num`, from which the fleet and server pages show the PostgreSQL version.
+- `internal/metrickey`: the catalog of stored keys and the rename table. Its tests fail when a collector stores a key outside the catalog or when any other code, including the frontend, refers to a key no collector stores.
+
+### Fixed
+- **Built-in alert rules that could not fire.** Cache hit ratio compared a 0-to-100 value with 0.90, commit ratio with 0.95, and table bloat compared a size ratio with 50 and 80. The thresholds are now 90, 95, 2 and 5. Migration 022 corrects a stored threshold only where it was still the shipped value. Expect these rules to start firing where the condition is real.
+- **Per-database page:** table size, bloat, index usage, unused indexes, sequences, function timings and the unlogged and partition counts were read under keys nobody stores and stayed empty. Each series is also counted once instead of once per collection cycle.
+- **Built-in playbooks** were bound to metric keys nobody stores, so an alert never resolved to one. The WAL archiving playbook keeps its hook and root-cause bindings only, because no collector stores an archiver failure count.
+- **ML defaults and the example configuration** named keys without `pg.` (`cache.hit_ratio`, `connections.active`), which matched no stored data.
+- Fleet cards and the key metrics row read connections, maximum connections and replication lag under keys nobody stores. The OS memory chart no longer asks for cached and buffers series that are not collected.
+
+---
+
+## [M16 forecast and deployment fixes] — 2026-12-24 — maintenance forecasts receive data; Docker quick start works
+
+### Fixed
+- **Maintenance ETA:** the tracker read `progress.*` while collectors store `pg.progress.*`, so no running operation was ever tracked. It now reads the stored keys, takes the table from the `table_name` label, looks back 150s instead of 30s (progress collectors run every 60s, so an operation used to drop out of view between two collections) and keeps one sample per collection.
+- **Maintenance need forecasts:** the evaluator filtered on `datname` and `relname`, labels the per-database collectors do not write. It now filters on `database`, `schema` and `table` and reads history oldest first. Reindex forecasts convert the collector's bloat ratio (actual over expected size) to a fraction before comparing it with the 0.40 threshold.
+- **Docker (`deploy/docker`):** the builder image is `golang:1.25` to match `go.mod`, a frontend stage builds `web/dist`, and the server runs as a non-root user. Compose renders the server configuration from `deploy/docker/.env` (template `.env.example`: `POSTGRES_PASSWORD`, `PGPULSE_MONITOR_PASSWORD`, `PGPULSE_JWT_SECRET`, `PGPULSE_ADMIN_PASSWORD`), waits for a healthy database and creates a `pgpulse_monitor` role with `pg_monitor` for the collectors.
+- **Demo kit (`deploy/demo`):** `provision.sh` writes `auth.initial_admin`, the key the server reads, instead of `auth.seed_admin`.
+
+---
+
 ## [M16 security fix 6] — 2026-12-18 — secrets redacted in settings snapshots
 
 Finding 5.1 of `docs/security/REVIEW-2026-11.md`.
