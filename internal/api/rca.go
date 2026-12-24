@@ -8,6 +8,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
+	"github.com/ios9000/PGPulse_01/internal/metrickey"
 	"github.com/ios9000/PGPulse_01/internal/rca"
 )
 
@@ -54,7 +55,7 @@ func (s *APIServer) handleRCAAnalyze(w http.ResponseWriter, r *http.Request) {
 
 	incident, err := s.rcaEngine.Analyze(r.Context(), rca.AnalyzeRequest{
 		InstanceID:    instanceID,
-		TriggerMetric: req.Metric,
+		TriggerMetric: metrickey.Canonical(req.Metric),
 		TriggerValue:  req.Value,
 		TriggerTime:   triggerTime,
 		WindowMinutes: windowMinutes,

@@ -32,6 +32,7 @@ func (m *mockStore) Close() error { return nil }
 
 // mockMetricsStore extends mockStore with MetricsQuerier methods.
 type mockMetricsStore struct {
+	lastHistoryReq storage.HistoryRequest
 	mockStore
 	currentResult *storage.CurrentMetricsResult
 	historyResult *storage.HistoryResult
@@ -45,7 +46,8 @@ func (m *mockMetricsStore) CurrentMetrics(_ context.Context, _ string) (*storage
 	return m.currentResult, m.currentErr
 }
 
-func (m *mockMetricsStore) HistoryMetrics(_ context.Context, _ storage.HistoryRequest) (*storage.HistoryResult, error) {
+func (m *mockMetricsStore) HistoryMetrics(_ context.Context, req storage.HistoryRequest) (*storage.HistoryResult, error) {
+	m.lastHistoryReq = req
 	return m.historyResult, m.historyErr
 }
 

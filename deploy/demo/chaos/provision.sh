@@ -435,10 +435,10 @@ ml:
   enabled: true
   bootstrap_timeout: 30
   metrics:
-    - key: "connections_active"
+    - key: "pg.connections.total"
       seasonal_period: 60
       z_threshold: 3.0
-    - key: "cache_hit_ratio"
+    - key: "pg.cache.hit_pct"
       seasonal_period: 60
       z_threshold: 3.0
   forecast:

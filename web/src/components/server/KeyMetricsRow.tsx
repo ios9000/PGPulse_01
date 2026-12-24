@@ -9,17 +9,17 @@ interface KeyMetricsRowProps {
 export function KeyMetricsRow({ currentMetrics }: KeyMetricsRowProps) {
   const m = currentMetrics?.metrics ?? {}
 
-  const active = m['pg.connections.active']?.value ?? 0
-  const maxConns = m['pg.connections.max_connections']?.value ?? 0
+  const active = m['pg.connections.total']?.value ?? 0
+  const maxConns = m['pg.connections.max']?.value ?? 0
   const connUtil = maxConns > 0 ? (active / maxConns) * 100 : 0
   const connStatus = thresholdColor(connUtil, 70, 90)
 
-  const cacheHit = m['pg.cache.hit_ratio']?.value
+  const cacheHit = m['pg.cache.hit_pct']?.value
   const cacheStatus = cacheHit != null ? thresholdColor(cacheHit, 95, 90, true) : undefined
 
-  const activeTxns = m['pg.transactions.active']?.value ?? 0
+  const blockedSessions = m['pg.locks.blocked_count']?.value ?? 0
 
-  const replLag = m['pg.replication.replay_lag_bytes']?.value
+  const replLag = m['pg.replication.lag.replay_bytes']?.value
 
   return (
     <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
@@ -35,8 +35,9 @@ export function KeyMetricsRow({ currentMetrics }: KeyMetricsRowProps) {
         status={cacheStatus}
       />
       <MetricCard
-        label="Active Transactions"
-        value={Math.round(activeTxns)}
+        label="Blocked Sessions"
+        value={Math.round(blockedSessions)}
+        status={blockedSessions > 0 ? thresholdColor(blockedSessions, 1, 10) : undefined}
       />
       <MetricCard
         label="Replication Lag"

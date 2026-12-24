@@ -21,7 +21,7 @@ func NewDefaultGraph() *CausalGraph {
 		"pg.checkpoint.requested_per_second", "pg.checkpoint.sync_time_ms",
 	}, "db", "", MechCheckpointStorm)
 	addNode(g, "disk_io", "Disk I/O Saturation", []string{
-		"os.disk.util_pct", "os.disk.write_bytes_per_sec", "os.cpu.iowait_pct",
+		"os.disk.util_pct", "os.disk.write_bytes_per_second", "os.cpu.iowait_pct",
 	}, "os", SymDiskIOSaturated, "")
 	addNode(g, "replication_lag", "Replication Lag", []string{
 		"pg.replication.lag.replay_bytes", "pg.replication.lag.replay_seconds",
@@ -48,7 +48,7 @@ func NewDefaultGraph() *CausalGraph {
 		"pg.statements.top.avg_time_ms", "pg.wait_events.count",
 	}, "db", SymQueryLatencyHigh, "")
 	addNode(g, "temp_file_spike", "Temp File Spike", []string{
-		"pg.io.writes", "pg.io.write_time",
+		"pg.io.writes", "pg.io.write_time_ms",
 	}, "db", "", MechTempFileSpike)
 	addNode(g, "query_slowdown", "Query Slowdown", []string{
 		"pg.statements.top.avg_time_ms",
@@ -90,7 +90,7 @@ func NewDefaultGraph() *CausalGraph {
 		"pg.db.index.unused_scans", "pg.db.table.cache_hit_pct",
 	}, "db", "", "")
 	addNode(g, "seq_scans", "Sequential Scans", []string{
-		"pg.io.reads", "pg.io.read_time",
+		"pg.io.reads", "pg.io.read_time_ms",
 	}, "db", "", MechSeqScans)
 	addNode(g, "pgss_fill", "pg_stat_statements Fill", []string{
 		"pg.statements.fill_pct", "pg.extensions.pgss_fill_pct",

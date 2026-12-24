@@ -13,6 +13,7 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"github.com/ios9000/PGPulse_01/internal/collector"
+	"github.com/ios9000/PGPulse_01/internal/metrickey"
 	"github.com/ios9000/PGPulse_01/internal/storage"
 )
 
@@ -72,7 +73,7 @@ func parseMetricQuery(r *http.Request, instanceID string) (collector.MetricQuery
 	now := time.Now()
 	q := collector.MetricQuery{
 		InstanceID: instanceID,
-		Metric:     r.URL.Query().Get("metric"),
+		Metric:     metrickey.Canonical(r.URL.Query().Get("metric")),
 		Start:      now.Add(-1 * time.Hour),
 		End:        now,
 		Limit:      1000,
@@ -250,9 +251,16 @@ func (s *APIServer) handleMetricsHistory(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
+	// Compatibility read path: a retired key name reads the series stored
+	// under its current name, and the response keeps the name that was asked for.
+	canonical := make([]string, len(metrics))
+	for i, m := range metrics {
+		canonical[i] = metrickey.Canonical(m)
+	}
+
 	result, err := mq.HistoryMetrics(r.Context(), storage.HistoryRequest{
 		InstanceID: instanceID,
-		Metrics:    metrics,
+		Metrics:    canonical,
 		From:       from,
 		To:         to,
 		Step:       step,
@@ -263,6 +271,18 @@ func (s *APIServer) handleMetricsHistory(w http.ResponseWriter, r *http.Request)
 		writeError(w, http.StatusInternalServerError, "internal_error",
 			"failed to query metrics history")
 		return
+	}
+
+	if result != nil {
+		for i, asked := range metrics {
+			if asked == canonical[i] {
+				continue
+			}
+			if series, ok := result.Series[canonical[i]]; ok {
+				result.Series[asked] = series
+				delete(result.Series, canonical[i])
+			}
+		}
 	}
 
 	writeJSON(w, http.StatusOK, Envelope{Data: result})

@@ -11,7 +11,7 @@ func diskFullPlaybook() Playbook {
 		TriggerBindings: TriggerBindings{
 			Hooks:      []string{"remediation.disk_capacity"},
 			RootCauses: []string{"root_cause.wal_accumulation"},
-			Metrics:    []string{"pg.server.db_size_bytes"},
+			Metrics:    []string{"pg.database.size_bytes"},
 		},
 		EstimatedDurationMin: intPtr(15),
 		RequiresPermission:   "view_all",

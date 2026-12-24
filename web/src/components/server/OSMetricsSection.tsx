@@ -11,8 +11,6 @@ interface OSMetricsSectionProps {
 
 const OS_MEMORY_METRICS = [
   'os.memory.used_kb',
-  'os.memory.cached_kb',
-  'os.memory.buffers_kb',
   'os.memory.available_kb',
 ]
 
@@ -26,8 +24,8 @@ const OS_CPU_METRICS = [
 const OS_LOAD_METRICS = ['os.load.1m', 'os.load.5m', 'os.load.15m']
 
 const OS_DISK_METRICS = [
-  'os.disk.read_bytes_per_sec',
-  'os.disk.write_bytes_per_sec',
+  'os.disk.read_bytes_per_second',
+  'os.disk.write_bytes_per_second',
   'os.disk.util_pct',
 ]
 
@@ -89,8 +87,6 @@ export function OSMetricsSection({ instanceId }: OSMetricsSectionProps) {
     if (!memHistory?.series) return []
     const mapping: Record<string, { name: string; color: string }> = {
       'os.memory.used_kb': { name: 'Used', color: '#3b82f6' },
-      'os.memory.cached_kb': { name: 'Cached', color: '#10b981' },
-      'os.memory.buffers_kb': { name: 'Buffers', color: '#14b8a6' },
       'os.memory.available_kb': { name: 'Available', color: '#6b7280' },
     }
     return Object.entries(memHistory.series)
@@ -150,7 +146,7 @@ export function OSMetricsSection({ instanceId }: OSMetricsSectionProps) {
       dashed?: boolean
     }> = []
 
-    const readPoints = diskHistory.series['os.disk.read_bytes_per_sec']
+    const readPoints = diskHistory.series['os.disk.read_bytes_per_second']
     if (readPoints) {
       result.push({
         name: 'Read B/s',
@@ -159,7 +155,7 @@ export function OSMetricsSection({ instanceId }: OSMetricsSectionProps) {
         type: 'area',
       })
     }
-    const writePoints = diskHistory.series['os.disk.write_bytes_per_sec']
+    const writePoints = diskHistory.series['os.disk.write_bytes_per_second']
     if (writePoints) {
       result.push({
         name: 'Write B/s',

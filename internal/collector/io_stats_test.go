@@ -76,11 +76,11 @@ func TestIOStats_NullSkipped(t *testing.T) {
 	}
 
 	// Metrics mapped from NULL (-1) must not appear.
-	if hasMetric(points, "pg.io.read_time") {
-		t.Error("pg.io.read_time must not be emitted when value is -1 (NULL)")
+	if hasMetric(points, "pg.io.read_time_ms") {
+		t.Error("pg.io.read_time_ms must not be emitted when value is -1 (NULL)")
 	}
-	if hasMetric(points, "pg.io.write_time") {
-		t.Error("pg.io.write_time must not be emitted when value is -1 (NULL)")
+	if hasMetric(points, "pg.io.write_time_ms") {
+		t.Error("pg.io.write_time_ms must not be emitted when value is -1 (NULL)")
 	}
 	if hasMetric(points, "pg.io.extends") {
 		t.Error("pg.io.extends must not be emitted when value is -1 (NULL)")
@@ -88,8 +88,8 @@ func TestIOStats_NullSkipped(t *testing.T) {
 	if hasMetric(points, "pg.io.fsyncs") {
 		t.Error("pg.io.fsyncs must not be emitted when value is -1 (NULL)")
 	}
-	if hasMetric(points, "pg.io.fsync_time") {
-		t.Error("pg.io.fsync_time must not be emitted when value is -1 (NULL)")
+	if hasMetric(points, "pg.io.fsync_time_ms") {
+		t.Error("pg.io.fsync_time_ms must not be emitted when value is -1 (NULL)")
 	}
 }
 

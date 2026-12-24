@@ -12,6 +12,7 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"github.com/ios9000/PGPulse_01/internal/alert"
+	"github.com/ios9000/PGPulse_01/internal/metrickey"
 	"github.com/ios9000/PGPulse_01/internal/remediation"
 )
 
@@ -212,7 +213,7 @@ func (s *APIServer) handleCreateAlertRule(w http.ResponseWriter, r *http.Request
 		ID:               req.ID,
 		Name:             req.Name,
 		Description:      req.Description,
-		Metric:           req.Metric,
+		Metric:           metrickey.Canonical(req.Metric),
 		Operator:         req.Operator,
 		Threshold:        req.Threshold,
 		Severity:         req.Severity,
@@ -280,7 +281,7 @@ func (s *APIServer) handleUpdateAlertRule(w http.ResponseWriter, r *http.Request
 			existing.Description = req.Description
 		}
 		if req.Metric != "" {
-			existing.Metric = req.Metric
+			existing.Metric = metrickey.Canonical(req.Metric)
 		}
 		if req.Operator != "" {
 			if !validOperator(req.Operator) {

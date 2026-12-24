@@ -71,7 +71,7 @@ func TestDiagnose_AllRules(t *testing.T) {
 	// Snapshot with multiple issues
 	snapshot := MetricSnapshot{
 		"pg.connections.utilization_pct": 85,
-		"pg.cache.hit_ratio":            80,
+		"pg.cache.hit_pct":            80,
 		"os.cpu.user_pct":               70,
 		"os.cpu.system_pct":             20,
 	}
@@ -108,7 +108,7 @@ func TestDiagnose_PartialSnapshot(t *testing.T) {
 	engine := NewEngine()
 	// Only cache metric, missing connections etc — should not panic
 	snapshot := MetricSnapshot{
-		"pg.cache.hit_ratio": 50,
+		"pg.cache.hit_pct": 50,
 	}
 	recs := engine.Diagnose(context.Background(), "inst1", snapshot)
 	found := false
@@ -127,7 +127,7 @@ func TestDiagnose_PopulatesMetricKeyAndValue(t *testing.T) {
 	engine := NewEngine()
 	snapshot := MetricSnapshot{
 		"pg.connections.utilization_pct": 85,
-		"pg.cache.hit_ratio":            50,
+		"pg.cache.hit_pct":            50,
 		"os.cpu.user_pct":               70,
 		"os.cpu.system_pct":             20,
 	}

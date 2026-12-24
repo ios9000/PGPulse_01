@@ -11,7 +11,7 @@ func wraparoundRiskPlaybook() Playbook {
 		TriggerBindings: TriggerBindings{
 			Hooks:        []string{"remediation.wraparound_vacuum"},
 			RootCauses:   []string{"root_cause.wraparound_approaching"},
-			Metrics:      []string{"pg.server.oldest_xid_age"},
+			Metrics:      []string{"pg.server.wraparound_pct"},
 			AdviserRules: []string{"rem_wraparound_crit"},
 		},
 		EstimatedDurationMin: intPtr(10),

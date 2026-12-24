@@ -56,8 +56,8 @@ func TestBackgroundEvaluator_RunCycle_CallsDiagnosePerInstance(t *testing.T) {
 	lister := &mockLister{ids: []string{"inst-1", "inst-2", "inst-3"}}
 	source := &mockMetricSource{
 		snapshots: map[string]MetricSnapshot{
-			"inst-1": {"pgpulse.cache.hit_ratio": 0.5},
-			"inst-2": {"pgpulse.cache.hit_ratio": 0.99},
+			"inst-1": {"pgpulse.cache.hit_pct": 0.5},
+			"inst-2": {"pgpulse.cache.hit_pct": 0.99},
 			"inst-3": {},
 		},
 	}

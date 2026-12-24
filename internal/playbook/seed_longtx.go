@@ -11,7 +11,7 @@ func longTransactionsPlaybook() Playbook {
 		TriggerBindings: TriggerBindings{
 			Hooks:        []string{"remediation.kill_long_transaction"},
 			RootCauses:   []string{"root_cause.long_transaction"},
-			Metrics:      []string{"pg.activity.longest_tx_sec"},
+			Metrics:      []string{"pg.long_transactions.oldest_seconds"},
 			AdviserRules: []string{"rem_long_txn_warn"},
 		},
 		EstimatedDurationMin: intPtr(8),

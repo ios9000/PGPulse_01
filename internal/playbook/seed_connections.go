@@ -11,7 +11,7 @@ func connectionSaturationPlaybook() Playbook {
 		TriggerBindings: TriggerBindings{
 			Hooks:        []string{"remediation.connection_pooling"},
 			RootCauses:   []string{"root_cause.connection_spike"},
-			Metrics:      []string{"pg.connections.used_pct"},
+			Metrics:      []string{"pg.connections.utilization_pct"},
 			AdviserRules: []string{"rem_conn_high"},
 		},
 		EstimatedDurationMin: intPtr(10),

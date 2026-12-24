@@ -213,7 +213,7 @@ func TestAnalyze_SupportingEvidenceAbsent(t *testing.T) {
 	}
 	// Remove disk I/O — which is the supporting edge's evidence.
 	delete(withoutSupporting, "os.disk.util_pct")
-	delete(withoutSupporting, "os.disk.write_bytes_per_sec")
+	delete(withoutSupporting, "os.disk.write_bytes_per_second")
 	delete(withoutSupporting, "os.cpu.iowait_pct")
 
 	engineFull := newTestEngine(fullAnomalies, nil)

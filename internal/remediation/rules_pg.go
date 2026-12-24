@@ -75,11 +75,11 @@ func pgRules() []Rule {
 			Evaluate: func(ctx EvalContext) *RuleResult {
 				var val float64
 				var ok bool
-				if ctx.MetricKey == "pg.cache.hit_ratio" {
+				if ctx.MetricKey == "pg.cache.hit_pct" {
 					val = ctx.Value
 					ok = true
 				} else {
-					val, ok = ctx.Snapshot.Get("pg.cache.hit_ratio")
+					val, ok = ctx.Snapshot.Get("pg.cache.hit_pct")
 				}
 				if !ok {
 					return nil
@@ -93,7 +93,7 @@ func pgRules() []Rule {
 								"Run EXPLAIN ANALYZE on slow queries to identify missing indexes.",
 							val),
 						DocURL:      "https://www.postgresql.org/docs/current/runtime-config-resource.html#GUC-SHARED-BUFFERS",
-						MetricKey:   "pg.cache.hit_ratio",
+						MetricKey:   "pg.cache.hit_pct",
 						MetricValue: val,
 					}
 				}

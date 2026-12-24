@@ -11,7 +11,7 @@ func replicationLagPlaybook() Playbook {
 		TriggerBindings: TriggerBindings{
 			Hooks:      []string{"remediation.replication_lag"},
 			RootCauses: []string{"root_cause.network_issue", "root_cause.inactive_replication_slot"},
-			Metrics:    []string{"pg.replication.lag_bytes"},
+			Metrics:    []string{"pg.replication.lag.total_bytes", "pg.replication.lag.replay_bytes"},
 		},
 		EstimatedDurationMin: intPtr(8),
 		RequiresPermission:   "view_all",

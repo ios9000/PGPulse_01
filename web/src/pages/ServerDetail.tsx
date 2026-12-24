@@ -36,16 +36,14 @@ export function ServerDetail() {
   const { data: currentMetrics } = useCurrentMetrics(serverId)
   const [activeTab, setActiveTab] = useState<TabKey>('overview')
 
-  const maxConns = currentMetrics?.metrics?.['pg.connections.max_connections']?.value
+  const maxConns = currentMetrics?.metrics?.['pg.connections.max']?.value
 
   const { data: connHistory, isLoading: connLoading } = useMetricsHistory(serverId, [
-    'pg.connections.active',
-    'pg.connections.idle',
     'pg.connections.total',
   ])
 
   const { data: cacheHistory, isLoading: cacheLoading } = useMetricsHistory(serverId, [
-    'pg.cache.hit_ratio',
+    'pg.cache.hit_pct',
   ])
 
   const { data: txnHistory, isLoading: txnLoading } = useMetricsHistory(serverId, [
@@ -57,8 +55,8 @@ export function ServerDetail() {
   ])
 
   // Forecast overlays
-  const connForecast = useForecastChart(serverId ?? '', 'pg.connections.active')
-  const cacheForecast = useForecastChart(serverId ?? '', 'pg.cache.hit_ratio')
+  const connForecast = useForecastChart(serverId ?? '', 'pg.connections.total')
+  const cacheForecast = useForecastChart(serverId ?? '', 'pg.cache.hit_pct')
   const txnForecast = useForecastChart(serverId ?? '', 'pg.transactions.commit_ratio_pct')
   const replLagForecast = useForecastChart(serverId ?? '', 'pg.replication.lag.replay_bytes')
 
@@ -71,16 +69,13 @@ export function ServerDetail() {
     return Object.entries(connHistory.series).map(([key, points]) => {
       const shortName = key.replace('pg.connections.', '')
       const colors: Record<string, string> = {
-        active: '#3b82f6',
-        idle: '#94a3b8',
-        total: '#10b981',
+        total: '#3b82f6',
       }
       return {
         name: shortName,
         data: points,
         color: colors[shortName],
-        type: shortName === 'total' ? 'line' as const : 'area' as const,
-        dashed: shortName === 'total',
+        type: 'area' as const,
       }
     })
   }, [connHistory])

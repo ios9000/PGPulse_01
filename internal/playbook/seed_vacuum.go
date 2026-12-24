@@ -11,7 +11,7 @@ func autovacuumFailingPlaybook() Playbook {
 		TriggerBindings: TriggerBindings{
 			Hooks:        []string{"remediation.vacuum_cost_settings"},
 			RootCauses:   []string{"root_cause.dead_tuple_accumulation"},
-			Metrics:      []string{"pg.vacuum.dead_tuple_ratio"},
+			Metrics:      []string{"pg.db.vacuum.dead_pct"},
 			AdviserRules: []string{"rem_bloat_high"},
 		},
 		EstimatedDurationMin: intPtr(10),

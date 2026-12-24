@@ -62,7 +62,7 @@ func TestPGStore_WriteAndList(t *testing.T) {
 	ctx := context.Background()
 
 	recs := []remediation.Recommendation{
-		{RuleID: "cache_ratio_low", InstanceID: "inst-1", MetricKey: "pgpulse.cache.hit_ratio", MetricValue: 0.85, Priority: "suggestion", Category: "performance", Title: "Low cache", Description: "Increase shared_buffers"},
+		{RuleID: "cache_ratio_low", InstanceID: "inst-1", MetricKey: "pgpulse.cache.hit_pct", MetricValue: 0.85, Priority: "suggestion", Category: "performance", Title: "Low cache", Description: "Increase shared_buffers"},
 		{RuleID: "idle_in_tx", InstanceID: "inst-1", MetricKey: "pgpulse.connections.idle_in_transaction", MetricValue: 5, Priority: "action_required", Category: "performance", Title: "Idle in tx", Description: "Check app connection pool"},
 	}
 

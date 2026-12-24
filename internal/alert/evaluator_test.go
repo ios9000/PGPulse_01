@@ -344,7 +344,7 @@ func TestEvaluate_ConsecutiveCountOne(t *testing.T) {
 }
 
 func TestEvaluate_NoMatchingMetrics(t *testing.T) {
-	rule := makeRule("test_rule", "pg.cache.hit_ratio", OpLess, 0.9, SeverityWarning, 1)
+	rule := makeRule("test_rule", "pg.cache.hit_pct", OpLess, 0.9, SeverityWarning, 1)
 	rs := &mockRuleStore{rules: []Rule{rule}}
 	hs := &mockHistoryStore{}
 	ev := NewEvaluator(rs, hs, discardLogger())

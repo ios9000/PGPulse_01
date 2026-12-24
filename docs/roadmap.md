@@ -1,6 +1,6 @@
 # PGPulse — Roadmap
 
-**Last updated:** 2026-12-18
+**Last updated:** 2026-12-24
 
 **Direction (since M16):** PGPulse is a fleet incident-intelligence system with cross-tier root cause analysis. Its product form is a DBA agent system: PGPulse is the evidence layer, DBPortal is the execution layer with human approval. M16–M19 below are the milestones of that direction; the PGAM-era milestones remain for history only.
 
@@ -69,12 +69,12 @@ Status as of 2026-12-24:
 | Security review | Outside-reviewer pass over auth, API, playbooks, SQL construction, secrets and dependencies: `docs/security/REVIEW-2026-11.md` | ✅ Done |
 | Security fixes, first group | Fixes 1–6 of the review's fix list, the ones required before PGPulse is reachable from anything but localhost (table below) | ✅ Done |
 | `EXPLAIN ANALYZE` side effects | Follow-up to fix 4: with `analyze`, `/explain` refuses a query that reaches a `VOLATILE` function (`pg_terminate_backend`, `pg_reload_conf`, `pg_read_file`), which the read-only transaction does not stop | ✅ Done |
-| Metric naming standardization | One naming scheme for all metric keys (resolving `os.*` vs `pg.os.*`, `os.diskstat.*` vs `os.disk.*`, cache-hit-ratio mismatch), applied with a storage migration and a compatibility read path; closes the MW_01 parking note. The maintenance ETA tracker, which read `progress.*` while collectors store `pg.progress.*` and so received no data, is fixed ahead of the rest and must be carried through the renaming | 🔶 In Progress (ETA tracker and need forecasts read the stored keys and labels; naming scheme not started) |
+| Metric naming standardization | One naming scheme for all metric keys (resolving `os.*` vs `pg.os.*`, `os.diskstat.*` vs `os.disk.*`, cache-hit-ratio mismatch), applied with a storage migration and a compatibility read path; closes the MW_01 parking note. The maintenance ETA tracker, which read `progress.*` while collectors store `pg.progress.*` and so received no data, is fixed ahead of the rest and must be carried through the renaming | ✅ Done — standard in `docs/metric-naming.md`, key catalog and rename table in `internal/metrickey`, migration `022_metric_naming_units.sql`, retired names still accepted by the API and in `ml.metrics[].key`. Catalog tests found consumers reading keys nobody stores (per-database API, built-in playbook triggers, ML keys, fleet and server pages); those are repaired |
 | Agent as default OS path | `os_metrics.method: agent` becomes the default; the SQL (`pg_read_file`) path stays as a fallback. A startup warning when the method resolves to `sql` is already in place | 🔲 Not Started |
 | Deployment defects | `deploy/docker` builder image on Go 1.23 while `go.mod` needs 1.25, no frontend stage, no config mounted; `deploy/demo/provision.sh` writes `auth.seed_admin` while the server reads `auth.initial_admin` | ✅ Done — Docker quick start verified end to end; demo fix verified against the config loader, not yet on a fresh VM |
 | Metric retention | `storage.retention_days` was parsed but never applied, so stored metrics were never deleted. A retention worker in `internal/storage` now deletes metric data older than the setting, at startup and then hourly: whole chunks are dropped on a TimescaleDB hypertable, rows are deleted in batches on plain PostgreSQL. A negative value keeps everything | ✅ Done |
 
-Remaining work, in order: metric naming standardization → agent as default OS path.
+Remaining work: agent as default OS path.
 
 ### Security fixes, first group
 
@@ -103,6 +103,7 @@ The cluster, not the instance, becomes the entity PGPulse reasons about, and RCA
 | Attribution | `application_name` and trace-context attribution so an incident can be tied to the application that caused it |
 | Tier nodes and chains | Causal graph gains tier nodes; chains may start or end outside PostgreSQL (application → pool → proxy → HA → PostgreSQL → OS) |
 | Evidence export | An incident's timeline, ranked chains and supporting metrics exported as a self-contained bundle (what M9 "reports" became) |
+| Unused retention settings | `settings_snapshot.retention_days`, `rca.retention_days` and `playbooks.run_retention_days` are parsed but never applied, so settings snapshots, RCA incidents and playbook runs are never deleted. Give each a cleanup like the one `storage.retention_days` got in M16 (deferred from M16 on 2026-12-24 to keep it focused) |
 | Security fixes, second group | Fixes 7–13 of `docs/security/REVIEW-2026-11.md`: one audit table written by every state-changing handler with real approval records, rate limiter keyed on the peer address, token versioning and refresh rotation, DSN validation, dependency upgrades with `govulncheck` and `npm audit` in CI, body-size limits and optional TLS, pooled API read connections with an effective statement timeout |
 
 Specs: `docs/specs/tier-adapter.md`, `docs/specs/app-attribution.md`, `docs/specs/patroni-adapter.md` (drafts, 2026-11-04).

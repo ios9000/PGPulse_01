@@ -10,7 +10,7 @@ export interface MetricDescription {
 
 export const METRIC_DESCRIPTIONS: Record<string, MetricDescription> = {
   // --- Cache ---
-  'pg.cache.hit_ratio': {
+  'pg.cache.hit_pct': {
     name: 'Buffer Cache Hit Ratio',
     description:
       'Ratio of data pages found in shared_buffers vs read from disk. Computed from pg_stat_database blks_hit / (blks_hit + blks_read).',
@@ -76,8 +76,8 @@ export const METRIC_DESCRIPTIONS: Record<string, MetricDescription> = {
     significance:
       'Long transactions hold locks, prevent VACUUM from reclaiming dead tuples, and cause table bloat. Investigate and terminate if safe.',
   },
-  'pg.long_transactions.active_count': {
-    name: 'Long Active Transactions',
+  'pg.long_transactions.count': {
+    name: 'Long Transactions',
     description:
       'Number of transactions that have been running longer than the configured threshold (default 30 minutes).',
     significance:
