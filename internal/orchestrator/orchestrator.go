@@ -231,6 +231,11 @@ func (o *Orchestrator) dialInstance(ctx context.Context, instanceID, dsn string)
 	if err != nil {
 		return nil, fmt.Errorf("parse DSN for instance %q: %w", instanceID, err)
 	}
+	return o.dialConfig(ctx, instanceID, connConfig)
+}
+
+// dialConfig opens a new pgx connection with an already parsed config.
+func (o *Orchestrator) dialConfig(ctx context.Context, instanceID string, connConfig *pgx.ConnConfig) (*pgx.Conn, error) {
 	connConfig.ConnectTimeout = 5 * time.Second
 	if connConfig.RuntimeParams == nil {
 		connConfig.RuntimeParams = make(map[string]string)
@@ -251,7 +256,11 @@ func (o *Orchestrator) ConnForDB(ctx context.Context, instanceID, dbName string)
 	if err != nil {
 		return nil, err
 	}
-	return o.dialInstance(ctx, instanceID, substituteDBName(dsn, dbName))
+	connConfig, err := connConfigForDB(dsn, dbName)
+	if err != nil {
+		return nil, fmt.Errorf("instance %q: %w", instanceID, err)
+	}
+	return o.dialConfig(ctx, instanceID, connConfig)
 }
 
 // instanceDSN resolves the DSN for the given instance from runners, config, or DB store.

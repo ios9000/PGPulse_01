@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
-	"net/url"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -239,10 +238,9 @@ func (r *DBRunner) getOrCreatePool(ctx context.Context, dbName string) (*pgxpool
 		return p, nil
 	}
 
-	dsn := substituteDBName(r.baseDSN, dbName)
-	cfg, err := pgxpool.ParseConfig(dsn)
+	cfg, err := poolConfigForDB(r.baseDSN, dbName)
 	if err != nil {
-		return nil, fmt.Errorf("parse dsn for db %q: %w", dbName, err)
+		return nil, err
 	}
 	cfg.MaxConns = dbPoolMaxConns
 
@@ -254,32 +252,6 @@ func (r *DBRunner) getOrCreatePool(ctx context.Context, dbName string) (*pgxpool
 	r.pools[dbName] = pool
 	r.poolLastSeen[dbName] = 0
 	return pool, nil
-}
-
-// substituteDBName replaces the database name in a DSN string.
-// Handles both URL format (postgres://...) and key=value format.
-func substituteDBName(dsn, newDB string) string {
-	if strings.HasPrefix(dsn, "postgres://") || strings.HasPrefix(dsn, "postgresql://") {
-		u, err := url.Parse(dsn)
-		if err == nil {
-			u.Path = "/" + newDB
-			return u.String()
-		}
-	}
-	// Handle key=value format.
-	parts := strings.Fields(dsn)
-	found := false
-	for i, p := range parts {
-		if strings.HasPrefix(p, "dbname=") {
-			parts[i] = "dbname=" + newDB
-			found = true
-			break
-		}
-	}
-	if !found {
-		parts = append(parts, "dbname="+newDB)
-	}
-	return strings.Join(parts, " ")
 }
 
 // Close closes all per-DB pools. Called when the instance runner shuts down.
