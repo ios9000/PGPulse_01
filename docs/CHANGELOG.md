@@ -1,3 +1,66 @@
+## [M16 security fix 6] — 2026-12-18 — secrets redacted in settings snapshots
+
+Finding 5.1 of `docs/security/REVIEW-2026-11.md`.
+
+### Changed
+- **Six settings are withheld from settings snapshots:** `primary_conninfo`, `ssl_passphrase_command`, `archive_command`, `restore_command`, `archive_cleanup_command` and `recovery_end_command`. They are stored and returned as `<redacted FINGERPRINT>` for every role; an empty value stays empty. Passwords inside other values are masked.
+- Diffs still report that a redacted setting changed, because equal values give equal fingerprints. The fingerprint is an HMAC with a key kept in the metadata database (migration `021_settings_redaction.sql`).
+- The first start after the upgrade rewrites the snapshots already stored. Old values may remain in backups of the metadata database, so rotate any replication password that was captured.
+
+---
+
+## [M16 security fix 5] — 2026-12-18 — database names can no longer change the connection
+
+Finding 3.3 of `docs/security/REVIEW-2026-11.md`.
+
+### Fixed
+- Connections to another database on a monitored server are built from the parsed DSN instead of by editing its text. A database name that contained extra keywords, such as `x host=…`, could send the monitoring credentials to another host. Names that are empty, longer than 63 bytes or contain a NUL byte are refused.
+
+---
+
+## [M16 security fix 4] — 2026-12-18 — read-only `/explain`
+
+Finding 3.2 of `docs/security/REVIEW-2026-11.md`.
+
+### Changed
+- `POST /instances/{id}/explain` accepts only statements that start with `SELECT`, `WITH`, `VALUES` or `TABLE`. Anything else gets `400 statement_not_allowed` before a connection is opened.
+- The statement runs in a read-only transaction that is always rolled back, with `statement_timeout` 30s and `lock_timeout` 5s.
+- Each request is logged with user, instance, database, options and query text.
+
+### Known limitation
+- With `analyze: true`, a `SELECT` can still call a function whose effects are outside the transaction, such as `pg_terminate_backend`.
+
+---
+
+## [M16 security fix 3] — 2026-12-18 — playbook safety tiers enforced
+
+Findings 3.1, 2.2 and 3.4 of `docs/security/REVIEW-2026-11.md`.
+
+### Changed (breaking)
+- **Every playbook mutation needs `instance_management`** (`dba`, `super_admin`). `app_admin` can no longer create or edit playbooks, and `roles_admin` can no longer promote or delete them.
+- **Remediate and dangerous steps need `instance_management` and `confirmed: true`.** Diagnostic steps stay open to every role and run in a read-only transaction.
+- **Only `stable` playbooks run**, and each run executes the steps as they were when it started. Editing or deprecating a playbook stops its runs in progress with `409`.
+- **Runs in progress during the upgrade cannot continue.** Abandon them and start again.
+- Built-in playbooks are read-only, and `is_builtin` is ignored in the request body.
+
+### Fixed
+- An unknown safety tier skipped every execution gate. Unknown tiers are now refused on write, by a database constraint and at execution. Migration `020_playbook_safety.sql` moves existing steps with an unknown tier to `dangerous`.
+
+---
+
+## [M16 security fix 2] — 2026-12-18 — administrator accounts protected
+
+Finding 2.1 of `docs/security/REVIEW-2026-11.md`.
+
+### Changed
+- Only a `super_admin` can update, deactivate, delete or reset the password of a `super_admin` or `roles_admin` account. Other callers get `403`. A `roles_admin` changes their own password with `PUT /auth/me/password`.
+- Updating or deleting an unknown user returns `404`.
+
+### Fixed
+- At least one active `super_admin` always remains, also when two requests arrive at the same moment.
+
+---
+
 ## [M16 security fix 1] — 2026-12-18 — fail-closed authentication
 
 Findings 1.1 and 1.2 of `docs/security/REVIEW-2026-11.md`.
