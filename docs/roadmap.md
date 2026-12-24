@@ -57,22 +57,22 @@ These were carried over from the original PGAM feature list and are no longer mi
 
 Remove the PGAM lineage from the project so that nothing downstream inherits it, put the collector and metric foundations in a state M17 can build on, and close the security and deployment gaps that would otherwise be inherited by M17.
 
-Status as of 2026-12-18:
+Status as of 2026-12-24:
 
 | Item | Scope | Status |
 |---|---|---|
-| Archive PGAM docs | `docs/legacy/` and PGAM feature-audit material move to `docs/archive/pgam/` with a README marking it historical; strategy, roadmap, README and CLAUDE.md reframed | 🔶 In review (M16_S2) |
+| Archive PGAM docs | `docs/legacy/` and PGAM feature-audit material move to `docs/archive/pgam/` with a README marking it historical; strategy, roadmap, README and CLAUDE.md reframed | ✅ Done (M16_S2) |
 | Strip lineage comments | Remove "PGAM query #N" / `analiz2.php` references from code comments and docs that are not archived | ✅ Done |
 | Re-document collectors by tier | `docs/collectors.md`: every collector grouped by tier (PostgreSQL instance, per-database, replication, progress, statements, locks, OS, cluster), with metric keys and version gates | ✅ Done |
 | Security-vetting package | A self-contained package (threat model, privilege list, SQL audit, dependency review) that a security reviewer can read without the rest of the repo | ✅ Done (`docs/security/`) |
 | PG 18 in the conformance set | PostgreSQL 18 joins the test matrix (14, 15, 16, 17, 18); version gates verified | ✅ Done (`docs/conformance/`) |
-| Security review | Outside-reviewer pass over auth, API, playbooks, SQL construction, secrets and dependencies: `docs/security/REVIEW-2026-11.md` | 🔶 In review |
-| Security fixes, first group | Fixes 1–6 of the review's fix list, the ones required before PGPulse is reachable from anything but localhost (table below) | 🔲 Not Started |
+| Security review | Outside-reviewer pass over auth, API, playbooks, SQL construction, secrets and dependencies: `docs/security/REVIEW-2026-11.md` | ✅ Done |
+| Security fixes, first group | Fixes 1–6 of the review's fix list, the ones required before PGPulse is reachable from anything but localhost (table below) | ✅ Done |
 | Metric naming standardization | One naming scheme for all metric keys (resolving `os.*` vs `pg.os.*`, `os.diskstat.*` vs `os.disk.*`, cache-hit-ratio mismatch), applied with a storage migration and a compatibility read path; closes the MW_01 parking note. The maintenance ETA tracker, which read `progress.*` while collectors store `pg.progress.*` and so received no data, is fixed ahead of the rest and must be carried through the renaming | 🔶 In Progress (ETA tracker and need forecasts read the stored keys and labels; naming scheme not started) |
 | Agent as default OS path | `os_metrics.method: agent` becomes the default; the SQL (`pg_read_file`) path stays as a fallback. A startup warning when the method resolves to `sql` is already in place | 🔲 Not Started |
 | Deployment defects | `deploy/docker` builder image on Go 1.23 while `go.mod` needs 1.25, no frontend stage, no config mounted; `deploy/demo/provision.sh` writes `auth.seed_admin` while the server reads `auth.initial_admin` | ✅ Done — Docker quick start verified end to end; demo fix verified against the config loader, not yet on a fresh VM |
 
-Remaining work, in order: security fixes (first group) → metric naming standardization → agent as default OS path → deployment defects.
+Remaining work, in order: metric naming standardization → agent as default OS path.
 
 ### Security fixes, first group
 
