@@ -13,7 +13,7 @@ server:
 # storage:
 #   dsn: "postgres://pgpulse:CHANGE_ME@localhost:5432/pgpulse?sslmode=disable"
 #   use_timescaledb: true
-#   retention_days: 30
+#   retention_days: 30     # delete metric data older than this many days (-1 keeps everything)
 
 # Authentication — on by default as soon as storage.dsn is set, so these
 # values are required then. Without storage (live mode) auth is off and the
