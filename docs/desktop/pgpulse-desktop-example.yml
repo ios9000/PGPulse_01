@@ -32,7 +32,7 @@ server:
 storage:
   dsn: "postgresql://pgpulse_admin:CHANGE_ME@storage-host:5432/pgpulse_storage?sslmode=disable"
   use_timescaledb: true      # set false if TimescaleDB is not installed
-  retention_days: 30         # how many days of metric history to keep
+  retention_days: 30         # days of metric history to keep (-1 keeps everything)
 
 # -----------------------------------------------------------------------------
 # Authentication

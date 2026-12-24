@@ -14,7 +14,7 @@ server:
 storage:
   dsn: "postgres://pgpulse:CHANGE_ME@localhost:5432/pgpulse?sslmode=prefer"
   use_timescaledb: true  # set false for plain PostgreSQL (no hypertables)
-  retention_days: 30     # delete metric data older than this many days
+  retention_days: 30     # delete metric data older than this many days (-1 keeps everything)
 
 # Authentication — JWT-based auth and RBAC.
 # On by default whenever storage.dsn is set. The server will not start until

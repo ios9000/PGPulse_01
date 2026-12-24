@@ -141,3 +141,21 @@ func TestPGStore_Write_NilLabels(t *testing.T) {
 		t.Errorf("nil labels marshaled as %q, want {}", b)
 	}
 }
+
+func TestPGStore_RunRetention_Disabled(t *testing.T) {
+	// A non-positive retention disables the worker; it must return without
+	// touching the pool (nil here) or blocking.
+	store := &PGStore{pool: nil, logger: storageDiscardLogger()}
+	for _, days := range []int{0, -1} {
+		done := make(chan struct{})
+		go func() {
+			store.RunRetention(context.Background(), days)
+			close(done)
+		}()
+		select {
+		case <-done:
+		case <-time.After(2 * time.Second):
+			t.Fatalf("RunRetention(%d) did not return", days)
+		}
+	}
+}
