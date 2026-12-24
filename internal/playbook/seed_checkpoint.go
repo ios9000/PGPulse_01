@@ -11,7 +11,7 @@ func checkpointStormPlaybook() Playbook {
 		TriggerBindings: TriggerBindings{
 			Hooks:        []string{"remediation.checkpoint_completion_target"},
 			RootCauses:   []string{"root_cause.bulk_workload"},
-			Metrics:      []string{"pg.checkpoint.requested_count"},
+			Metrics:      []string{"pg.checkpoint.requested_per_second"},
 			AdviserRules: []string{"rem_wraparound_warn"},
 		},
 		EstimatedDurationMin: intPtr(8),

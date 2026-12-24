@@ -129,16 +129,16 @@ func (c *IOStatsCollector) rowPoints(row ioStatsRow) []MetricPoint {
 	}
 	candidates := []mv{
 		{"io.reads", row.reads},
-		{"io.read_time", row.readTime},
+		{"io.read_time_ms", row.readTime},
 		{"io.writes", row.writes},
-		{"io.write_time", row.writeTime},
+		{"io.write_time_ms", row.writeTime},
 		{"io.extends", row.extends},
-		{"io.extend_time", row.extendTime},
+		{"io.extend_time_ms", row.extendTime},
 		{"io.hits", row.hits},
 		{"io.evictions", row.evictions},
 		{"io.reuses", row.reuses},
 		{"io.fsyncs", row.fsyncs},
-		{"io.fsync_time", row.fsyncTime},
+		{"io.fsync_time_ms", row.fsyncTime},
 	}
 
 	var points []MetricPoint

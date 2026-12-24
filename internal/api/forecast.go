@@ -8,6 +8,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
+	"github.com/ios9000/PGPulse_01/internal/metrickey"
 	"github.com/ios9000/PGPulse_01/internal/ml"
 )
 
@@ -15,7 +16,7 @@ import (
 // GET /instances/{id}/metrics/{metric}/forecast?horizon=N
 func (s *APIServer) handleGetMetricForecast(w http.ResponseWriter, r *http.Request) {
 	instanceID := chi.URLParam(r, "id")
-	metric := chi.URLParam(r, "metric")
+	metric := metrickey.Canonical(chi.URLParam(r, "metric"))
 
 	if !s.instanceExists(instanceID) {
 		writeError(w, http.StatusNotFound, "not_found",

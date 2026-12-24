@@ -259,7 +259,7 @@ func TestHandleMetricsHistory_Success(t *testing.T) {
 	}
 	s := newTestServer(t, store, nil, testInstance("inst1"))
 
-	path := fmt.Sprintf("/api/v1/instances/inst1/metrics/history?metric=pgpulse.conn.active&from=%s&to=%s&step=5m",
+	path := fmt.Sprintf("/api/v1/instances/inst1/metrics/history?metric=pg.conn.active&from=%s&to=%s&step=5m",
 		from.Format(time.RFC3339), to.Format(time.RFC3339))
 
 	rr := httptest.NewRecorder()
@@ -274,6 +274,39 @@ func TestHandleMetricsHistory_Success(t *testing.T) {
 	require.NoError(t, json.Unmarshal(rr.Body.Bytes(), &env))
 	assert.Equal(t, "inst1", env.Data.InstanceID)
 	assert.Len(t, env.Data.Series["pg.conn.active"], 2)
+}
+
+// A retired key name reads the series stored under its current name, and the
+// response keeps the name the client asked for.
+func TestHandleMetricsHistory_RetiredKeyName(t *testing.T) {
+	from := time.Date(2026, 3, 3, 10, 0, 0, 0, time.UTC)
+	to := time.Date(2026, 3, 3, 11, 0, 0, 0, time.UTC)
+	store := &mockMetricsStore{
+		historyResult: &storage.HistoryResult{
+			InstanceID: "inst1",
+			Series: map[string][]storage.TimeSeriesPoint{
+				"pg.cache.hit_pct":   {{T: from, V: 99}},
+				"pg.connections.max": {{T: from, V: 100}},
+			},
+		},
+	}
+	s := newTestServer(t, store, nil, testInstance("inst1"))
+
+	path := fmt.Sprintf("/api/v1/instances/inst1/metrics/history?metrics=pg.cache.hit_ratio,pg.connections.max&from=%s&to=%s",
+		from.Format(time.RFC3339), to.Format(time.RFC3339))
+	rr := httptest.NewRecorder()
+	s.Routes().ServeHTTP(rr, httptest.NewRequest(http.MethodGet, path, nil))
+	require.Equal(t, http.StatusOK, rr.Code)
+
+	assert.Equal(t, []string{"pg.cache.hit_pct", "pg.connections.max"}, store.lastHistoryReq.Metrics)
+
+	var env struct {
+		Data storage.HistoryResult `json:"data"`
+	}
+	require.NoError(t, json.Unmarshal(rr.Body.Bytes(), &env))
+	assert.Len(t, env.Data.Series["pg.cache.hit_ratio"], 1)
+	assert.Len(t, env.Data.Series["pg.connections.max"], 1)
+	assert.NotContains(t, env.Data.Series, "pg.cache.hit_pct")
 }
 
 func TestHandleMetricsHistory_InvalidStep(t *testing.T) {
@@ -314,7 +347,7 @@ func TestHandleMetricsHistory_FromAfterTo(t *testing.T) {
 
 	from := time.Date(2026, 3, 3, 12, 0, 0, 0, time.UTC)
 	to := time.Date(2026, 3, 3, 10, 0, 0, 0, time.UTC)
-	path := fmt.Sprintf("/api/v1/instances/inst1/metrics/history?metric=pgpulse.conn.active&from=%s&to=%s",
+	path := fmt.Sprintf("/api/v1/instances/inst1/metrics/history?metric=pg.conn.active&from=%s&to=%s",
 		from.Format(time.RFC3339), to.Format(time.RFC3339))
 
 	rr := httptest.NewRecorder()

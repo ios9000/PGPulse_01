@@ -2,18 +2,15 @@ package remediation
 
 import "fmt"
 
-// getOS looks up an OS metric in the snapshot, checking both the agent prefix
-// (os.*) and the SQL collector prefix (pg.os.*).
+// getOS looks up an OS metric in the snapshot. Both OS collectors (agent and
+// SQL) store their keys under the os. prefix.
 func getOS(snap MetricSnapshot, suffix string) (float64, bool) {
-	if v, ok := snap.Get("os." + suffix); ok {
-		return v, true
-	}
-	return snap.Get("pg.os." + suffix)
+	return snap.Get("os." + suffix)
 }
 
-// isOSMetric checks if a metric key matches an OS metric with either prefix.
+// isOSMetric reports whether key is the OS metric with the given suffix.
 func isOSMetric(key, suffix string) bool {
-	return key == "os."+suffix || key == "pg.os."+suffix
+	return key == "os."+suffix
 }
 
 func osRules() []Rule {

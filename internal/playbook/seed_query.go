@@ -11,7 +11,7 @@ func heavyQueryPlaybook() Playbook {
 		TriggerBindings: TriggerBindings{
 			Hooks:      []string{"remediation.query_optimization"},
 			RootCauses: []string{"root_cause.query_regression", "root_cause.missing_index"},
-			Metrics:    []string{"pg.statements.total_exec_time_ms"},
+			Metrics:    []string{"pg.statements.top.total_time_ms"},
 		},
 		EstimatedDurationMin: intPtr(10),
 		RequiresPermission:   "view_all",

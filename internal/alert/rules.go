@@ -57,7 +57,7 @@ func BuiltinRules() []Rule {
 			ID: "cache_hit_warning", Name: "Cache Hit Ratio Low",
 			Description: "Ratio of pages served from shared_buffers vs. disk reads. Below 90% indicates excessive disk I/O. " +
 				"Consider increasing shared_buffers, adding missing indexes, or investigating sequential-scan-heavy queries.",
-			Metric: "pg.cache.hit_ratio", Operator: OpLess, Threshold: 0.90,
+			Metric: "pg.cache.hit_pct", Operator: OpLess, Threshold: 90,
 			Severity: SeverityWarning, Source: SourceBuiltin, Enabled: true,
 			ConsecutiveCount: 3, CooldownMinutes: 15,
 		},
@@ -65,7 +65,7 @@ func BuiltinRules() []Rule {
 			ID: "commit_ratio_warning", Name: "Commit Ratio Low",
 			Description: "Ratio of committed transactions to total (committed + rolled back). Below 95% signals a high rollback rate, " +
 				"often caused by application errors, deadlocks, or serialization failures. Review application logs for error patterns.",
-			Metric: "pg.transactions.commit_ratio_pct", Operator: OpLess, Threshold: 0.95,
+			Metric: "pg.transactions.commit_ratio_pct", Operator: OpLess, Threshold: 95,
 			Severity: SeverityWarning, Source: SourceBuiltin, Enabled: true,
 			ConsecutiveCount: 3, CooldownMinutes: 15,
 		},
@@ -95,17 +95,17 @@ func BuiltinRules() []Rule {
 		},
 		{
 			ID: "table_bloat_warning", Name: "Table Bloat Warning",
-			Description: "Estimated ratio of dead tuples to live tuples in a table. Above 50%, queries scan significantly more pages " +
-				"than necessary. Run VACUUM FULL or use pg_repack for online compaction.",
-			Metric: "pg.db.bloat.table_ratio", Operator: OpGreater, Threshold: 50,
+			Description: "Estimated ratio of a table's actual size to its expected size. Above 2 (half of the table is wasted space), " +
+				"queries scan significantly more pages than necessary. Run VACUUM FULL or use pg_repack for online compaction.",
+			Metric: "pg.db.bloat.table_ratio", Operator: OpGreater, Threshold: 2,
 			Severity: SeverityWarning, Source: SourceBuiltin, Enabled: true,
 			ConsecutiveCount: 3, CooldownMinutes: 60,
 		},
 		{
 			ID: "table_bloat_critical", Name: "Table Bloat Critical",
-			Description: "Table bloat exceeds 80%, severely degrading query performance and wasting storage. " +
+			Description: "Table is more than 5 times its expected size (80% wasted space), severely degrading query performance and wasting storage. " +
 				"Immediate compaction required via VACUUM FULL or pg_repack. Investigate why autovacuum is not keeping up.",
-			Metric: "pg.db.bloat.table_ratio", Operator: OpGreater, Threshold: 80,
+			Metric: "pg.db.bloat.table_ratio", Operator: OpGreater, Threshold: 5,
 			Severity: SeverityCritical, Source: SourceBuiltin, Enabled: true,
 			ConsecutiveCount: 1, CooldownMinutes: 15,
 		},

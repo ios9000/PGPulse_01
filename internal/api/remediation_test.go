@@ -253,7 +253,7 @@ func TestHandleDiagnose(t *testing.T) {
 		t.Parallel()
 		source := &mockMetricSource{
 			snapshot: remediation.MetricSnapshot{
-				"pgpulse.cache.hit_ratio": 0.5,
+				"pgpulse.cache.hit_pct": 0.5,
 			},
 		}
 		store := &mockRemediationStore{}

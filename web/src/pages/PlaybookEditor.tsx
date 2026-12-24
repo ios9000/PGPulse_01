@@ -294,7 +294,7 @@ export function PlaybookEditor() {
               value={(triggerBindings.metrics ?? []).join(', ')}
               onChange={(e) => updateBinding('metrics', e.target.value)}
               className="w-full rounded-md border border-pgp-border bg-pgp-bg-secondary px-3 py-1.5 text-sm text-pgp-text-primary"
-              placeholder="pg.archiver.failed_count"
+              placeholder="pg.replication.lag.replay_bytes"
             />
           </div>
           <div>

@@ -11,6 +11,7 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"github.com/ios9000/PGPulse_01/internal/auth"
+	"github.com/ios9000/PGPulse_01/internal/metrickey"
 	"github.com/ios9000/PGPulse_01/internal/playbook"
 )
 
@@ -210,7 +211,7 @@ func (s *APIServer) handleResolvePlaybook(w http.ResponseWriter, r *http.Request
 	rc := playbook.ResolverContext{
 		HookID:       r.URL.Query().Get("hook"),
 		RootCauseKey: r.URL.Query().Get("root_cause"),
-		MetricKey:    r.URL.Query().Get("metric"),
+		MetricKey:    metrickey.Canonical(r.URL.Query().Get("metric")),
 		AdviserRule:  r.URL.Query().Get("adviser_rule"),
 		InstanceID:   r.URL.Query().Get("instance_id"),
 	}

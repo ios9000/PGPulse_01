@@ -339,3 +339,38 @@ instances:
 		t.Errorf("Email.SendTimeoutSeconds = %d, want 10 (default)", cfg.Alerting.Email.SendTimeoutSeconds)
 	}
 }
+
+// ML metric keys written with a retired name, or without a tier, are
+// translated to the stored key on load.
+func TestLoad_MLMetricKeysNormalized(t *testing.T) {
+	path := writeTempYAML(t, `
+instances:
+  - id: "minimal"
+    dsn: "postgres://user:pass@localhost/postgres"
+ml:
+  enabled: true
+  metrics:
+    - key: "cache.hit_ratio"
+      period: 1440
+      enabled: true
+    - key: "pgpulse.connections.total"
+      period: 1440
+      enabled: true
+    - key: "os.cpu.user_pct"
+      period: 1440
+      enabled: true
+`)
+	cfg, err := Load(path)
+	if err != nil {
+		t.Fatalf("Load() error = %v", err)
+	}
+	want := []string{"pg.cache.hit_pct", "pg.connections.total", "os.cpu.user_pct"}
+	if len(cfg.ML.Metrics) != len(want) {
+		t.Fatalf("ML metrics = %d, want %d", len(cfg.ML.Metrics), len(want))
+	}
+	for i, w := range want {
+		if got := cfg.ML.Metrics[i].Key; got != w {
+			t.Errorf("ML.Metrics[%d].Key = %q, want %q", i, got, w)
+		}
+	}
+}

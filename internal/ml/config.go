@@ -30,11 +30,12 @@ func DefaultConfig() DetectorConfig {
 		AnomalyLogic:       "or",
 		CollectionInterval: 60 * time.Second,
 		Metrics: []MetricConfig{
-			{Key: "connections.utilization_pct", Period: 1440, Enabled: true},
-			{Key: "cache.hit_ratio", Period: 1440, Enabled: true},
-			{Key: "transactions.commit_rate", Period: 1440, Enabled: true},
-			{Key: "replication.lag_bytes", Period: 1440, Enabled: true},
-			{Key: "locks.blocking_count", Period: 1440, Enabled: true},
+			{Key: "pg.connections.total", Period: 1440, Enabled: true},
+			{Key: "pg.connections.utilization_pct", Period: 1440, Enabled: true},
+			{Key: "pg.cache.hit_pct", Period: 1440, Enabled: true},
+			{Key: "pg.transactions.commit_ratio_pct", Period: 1440, Enabled: true},
+			{Key: "pg.replication.lag.replay_bytes", Period: 1440, Enabled: true},
+			{Key: "pg.locks.blocked_count", Period: 1440, Enabled: true},
 		},
 	}
 }

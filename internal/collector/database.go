@@ -542,12 +542,12 @@ func collectVacuumNeed(ctx context.Context, q Queryer, dbName string) ([]MetricP
 		)
 		if autoVacAgeSec.Valid {
 			points = append(points,
-				dbPoint("db.vacuum.autovacuum_age_sec", float64(autoVacAgeSec.Int64), dbName, labels),
+				dbPoint("db.vacuum.autovacuum_age_seconds", float64(autoVacAgeSec.Int64), dbName, labels),
 			)
 		}
 		if autoAnalyzeAgeSec.Valid {
 			points = append(points,
-				dbPoint("db.vacuum.autoanalyze_age_sec", float64(autoAnalyzeAgeSec.Int64), dbName, labels),
+				dbPoint("db.vacuum.autoanalyze_age_seconds", float64(autoAnalyzeAgeSec.Int64), dbName, labels),
 			)
 		}
 	}

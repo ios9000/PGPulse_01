@@ -273,8 +273,8 @@ func TestOSSQLCollector_MetricKeys(t *testing.T) {
 		// Diskstat (per device)
 		"os.disk.reads_completed":  true,
 		"os.disk.writes_completed": true,
-		"os.disk.read_bytes_per_sec":          true,
-		"os.disk.write_bytes_per_sec":         true,
+		"os.disk.read_bytes_per_second":          true,
+		"os.disk.write_bytes_per_second":         true,
 		"os.disk.read_await_ms":    true,
 		"os.disk.write_await_ms":   true,
 		"os.disk.util_pct":         true,

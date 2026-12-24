@@ -50,7 +50,7 @@ func NewServerInfoCollector(instanceID string, v version.PGVersion) *ServerInfoC
 func (c *ServerInfoCollector) Name() string { return "server_info" }
 
 // Collect executes server identity queries and returns metric points.
-// Emits: server.start_time_unix, server.uptime_seconds,
+// Emits: server.start_time_unix, server.uptime_seconds, server.version_num,
 // server.is_in_recovery, server.is_in_backup.
 func (c *ServerInfoCollector) Collect(ctx context.Context, conn *pgx.Conn, ic InstanceContext) ([]MetricPoint, error) {
 	var points []MetricPoint
@@ -65,6 +65,11 @@ func (c *ServerInfoCollector) Collect(ctx context.Context, conn *pgx.Conn, ic In
 	}
 	points = append(points, c.point("server.start_time_unix", float64(startEpoch), nil))
 	points = append(points, c.point("server.uptime_seconds", float64(time.Now().Unix()-startEpoch), nil))
+	// server_version_num as detected on connect (for example 170002). The UI
+	// shows the version from this point.
+	if c.pgVersion.Num > 0 {
+		points = append(points, c.point("server.version_num", float64(c.pgVersion.Num), nil))
+	}
 
 	// Recovery state — read from InstanceContext (queried once per cycle by orchestrator).
 	recoveryVal := 0.0

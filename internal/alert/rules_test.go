@@ -72,7 +72,7 @@ func TestBuiltinRulesMetricKeys(t *testing.T) {
 	expected := map[string]string{
 		"wraparound_warning":        "pg.server.wraparound_pct",
 		"connections_warning":       "pg.connections.utilization_pct",
-		"cache_hit_warning":         "pg.cache.hit_ratio",
+		"cache_hit_warning":         "pg.cache.hit_pct",
 		"commit_ratio_warning":      "pg.transactions.commit_ratio_pct",
 		"replication_slot_inactive":  "pg.replication.slot.active",
 		"long_transaction_warning":   "pg.long_transactions.oldest_seconds",

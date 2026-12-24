@@ -11,7 +11,6 @@ func walArchiveFailurePlaybook() Playbook {
 		TriggerBindings: TriggerBindings{
 			Hooks:      []string{"remediation.wal_archive"},
 			RootCauses: []string{"root_cause.wal_accumulation"},
-			Metrics:    []string{"pg.server.archive_fail_count"},
 		},
 		EstimatedDurationMin: intPtr(10),
 		RequiresPermission:   "view_all",

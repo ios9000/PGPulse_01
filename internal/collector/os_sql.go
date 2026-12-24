@@ -32,8 +32,8 @@ package collector
 //   /proc/diskstats (stateful — delta between cycles):
 //     os.disk.reads_completed      (label: device)
 //     os.disk.writes_completed     (label: device)
-//     os.disk.read_bytes_per_sec   (label: device) — value in bytes (ReadKB * 1024)
-//     os.disk.write_bytes_per_sec  (label: device) — value in bytes (WriteKB * 1024)
+//     os.disk.read_bytes_per_second   (label: device) — value in bytes (ReadKB * 1024)
+//     os.disk.write_bytes_per_second  (label: device) — value in bytes (WriteKB * 1024)
 //     os.disk.read_await_ms        (label: device)
 //     os.disk.write_await_ms       (label: device)
 //     os.disk.util_pct             (label: device)
@@ -346,8 +346,8 @@ func (c *OSSQLCollector) readDiskStats(ctx context.Context, conn *pgx.Conn) []Me
 		points = append(points,
 			c.point("os.disk.reads_completed", float64(info.ReadsCompleted), labels),
 			c.point("os.disk.writes_completed", float64(info.WritesCompleted), labels),
-			c.point("os.disk.read_bytes_per_sec", float64(info.ReadKB)*1024, labels),
-			c.point("os.disk.write_bytes_per_sec", float64(info.WriteKB)*1024, labels),
+			c.point("os.disk.read_bytes_per_second", float64(info.ReadKB)*1024, labels),
+			c.point("os.disk.write_bytes_per_second", float64(info.WriteKB)*1024, labels),
 			c.point("os.disk.read_await_ms", info.ReadAwaitMs, labels),
 			c.point("os.disk.write_await_ms", info.WriteAwaitMs, labels),
 			c.point("os.disk.util_pct", info.UtilPct, labels),

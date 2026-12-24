@@ -96,14 +96,14 @@ func TestSentinels_NonWrappingLosesIdentity(t *testing.T) {
 func TestSentinels_ErrorsAsRoundTrip(t *testing.T) {
 	for _, sentinel := range []error{ErrNotBootstrapped, ErrNoBaseline} {
 		t.Run(sentinel.Error(), func(t *testing.T) {
-			wrapped := fmt.Errorf("evaluate: %w", &customErr{Metric: "pg.cache.hit_ratio", Err: sentinel})
+			wrapped := fmt.Errorf("evaluate: %w", &customErr{Metric: "pg.cache.hit_pct", Err: sentinel})
 
 			var ce *customErr
 			if !errors.As(wrapped, &ce) {
 				t.Fatalf("errors.As(%v, *customErr) = false, want true", wrapped)
 			}
-			if ce.Metric != "pg.cache.hit_ratio" {
-				t.Errorf("ce.Metric = %q, want %q", ce.Metric, "pg.cache.hit_ratio")
+			if ce.Metric != "pg.cache.hit_pct" {
+				t.Errorf("ce.Metric = %q, want %q", ce.Metric, "pg.cache.hit_pct")
 			}
 			if ce.Err != sentinel { //nolint:errorlint // identity check is the point of this test
 				t.Errorf("ce.Err = %v, want the sentinel itself", ce.Err)

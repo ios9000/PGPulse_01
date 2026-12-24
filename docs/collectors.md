@@ -8,6 +8,8 @@ PGPulse ships **27 collectors**. Each one answers one question a DBA asks during
 
 **PG versions** gives the supported range and the version gate, if any. The minimum supported version is PostgreSQL 14.
 
+**Metric keys** follow the naming standard in [metric-naming.md](metric-naming.md): `pg.` for the instance (`pg.db.` per database), `os.` for the host and `cluster.` for Patroni and etcd. The full list is in `internal/metrickey/catalog.go`.
+
 | Tier | Collectors |
 |------|-----------:|
 | [postgres](#postgres) | 8 |

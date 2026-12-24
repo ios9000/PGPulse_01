@@ -75,14 +75,14 @@ func TestPGRules(t *testing.T) {
 
 		// rem_cache_low
 		{"cache_low positive", "rem_cache_low", MetricSnapshot{
-			"pg.cache.hit_ratio": 85,
-		}, "pg.cache.hit_ratio", 85, true},
+			"pg.cache.hit_pct": 85,
+		}, "pg.cache.hit_pct", 85, true},
 		{"cache_low negative", "rem_cache_low", MetricSnapshot{
-			"pg.cache.hit_ratio": 95,
-		}, "pg.cache.hit_ratio", 95, false},
+			"pg.cache.hit_pct": 95,
+		}, "pg.cache.hit_pct", 95, false},
 		{"cache_low boundary", "rem_cache_low", MetricSnapshot{
-			"pg.cache.hit_ratio": 90,
-		}, "pg.cache.hit_ratio", 90, false}, // < 90
+			"pg.cache.hit_pct": 90,
+		}, "pg.cache.hit_pct", 90, false}, // < 90
 
 		// rem_commit_ratio_low
 		{"commit_ratio positive", "rem_commit_ratio_low", MetricSnapshot{
@@ -364,99 +364,22 @@ func TestOSRules(t *testing.T) {
 	}
 }
 
-func TestGetOS_BothPrefixes(t *testing.T) {
+func TestGetOS(t *testing.T) {
 	t.Parallel()
 
-	// Agent prefix (os.*)
-	snap1 := MetricSnapshot{"os.cpu.user_pct": 42}
-	v, ok := getOS(snap1, "cpu.user_pct")
+	snap := MetricSnapshot{"os.cpu.user_pct": 42}
+	v, ok := getOS(snap, "cpu.user_pct")
 	if !ok || v != 42 {
-		t.Errorf("expected 42/true from os.* prefix, got %v/%v", v, ok)
+		t.Errorf("expected 42/true, got %v/%v", v, ok)
 	}
 
-	// SQL collector prefix (pg.os.*)
-	snap2 := MetricSnapshot{"pg.os.cpu.user_pct": 55}
-	v, ok = getOS(snap2, "cpu.user_pct")
-	if !ok || v != 55 {
-		t.Errorf("expected 55/true from pg.os.* prefix, got %v/%v", v, ok)
+	// The retired pg.os. prefix is not read: stored keys are migrated to os.
+	if _, ok := getOS(MetricSnapshot{"pg.os.cpu.user_pct": 55}, "cpu.user_pct"); ok {
+		t.Error("pg.os.* must not be read")
 	}
 
-	// os.* takes priority when both present
-	snap3 := MetricSnapshot{"os.cpu.user_pct": 10, "pg.os.cpu.user_pct": 20}
-	v, ok = getOS(snap3, "cpu.user_pct")
-	if !ok || v != 10 {
-		t.Errorf("expected os.* prefix to take priority, got %v/%v", v, ok)
-	}
-
-	// Missing key
-	snap4 := MetricSnapshot{"os.memory.total_kb": 100}
-	_, ok = getOS(snap4, "cpu.user_pct")
-	if ok {
+	if _, ok := getOS(MetricSnapshot{"os.memory.total_kb": 100}, "cpu.user_pct"); ok {
 		t.Error("expected false for missing key")
-	}
-}
-
-func TestOSRules_PGOSPrefix(t *testing.T) {
-	t.Parallel()
-
-	rules := osRules()
-	ruleMap := make(map[string]Rule)
-	for _, r := range rules {
-		ruleMap[r.ID] = r
-	}
-
-	// CPU high should fire with pg.os.* prefix
-	rule := ruleMap["rem_cpu_high"]
-	ctx := EvalContext{
-		InstanceID: "test",
-		Snapshot: MetricSnapshot{
-			"pg.os.cpu.user_pct":   60,
-			"pg.os.cpu.system_pct": 25,
-		},
-	}
-	result := rule.Evaluate(ctx)
-	if result == nil {
-		t.Error("rem_cpu_high should fire with pg.os.* prefix")
-	}
-
-	// iowait should fire with pg.os.* prefix via alert trigger
-	rule = ruleMap["rem_cpu_iowait"]
-	ctx = EvalContext{
-		InstanceID: "test",
-		MetricKey:  "pg.os.cpu.iowait_pct",
-		Value:      30,
-		Snapshot:   MetricSnapshot{"pg.os.cpu.iowait_pct": 30},
-	}
-	result = rule.Evaluate(ctx)
-	if result == nil {
-		t.Error("rem_cpu_iowait should fire with pg.os.* prefix")
-	}
-
-	// mem_pressure should fire with pg.os.* prefix
-	rule = ruleMap["rem_mem_pressure"]
-	ctx = EvalContext{
-		InstanceID: "test",
-		Snapshot: MetricSnapshot{
-			"pg.os.memory.available_kb": 500000,
-			"pg.os.memory.total_kb":     8000000,
-		},
-	}
-	result = rule.Evaluate(ctx)
-	if result == nil {
-		t.Error("rem_mem_pressure should fire with pg.os.* prefix")
-	}
-
-	// disk_util should fire with pg.os.* prefix via alert trigger
-	rule = ruleMap["rem_disk_util"]
-	ctx = EvalContext{
-		InstanceID: "test",
-		MetricKey:  "pg.os.disk.util_pct",
-		Value:      90,
-		Snapshot:   MetricSnapshot{"pg.os.disk.util_pct": 90},
-	}
-	result = rule.Evaluate(ctx)
-	if result == nil {
-		t.Error("rem_disk_util should fire with pg.os.* prefix")
 	}
 }
 
@@ -510,11 +433,11 @@ func TestDiagnoseMode_MatchesAlertMode(t *testing.T) {
 	engine := NewEngine()
 
 	snapshot := MetricSnapshot{
-		"pg.cache.hit_ratio": 80,
+		"pg.cache.hit_pct": 80,
 	}
 
 	// Alert-triggered mode
-	alertRecs := engine.EvaluateMetric(context.Background(), "inst1", "pg.cache.hit_ratio", 80, nil, "warning", snapshot)
+	alertRecs := engine.EvaluateMetric(context.Background(), "inst1", "pg.cache.hit_pct", 80, nil, "warning", snapshot)
 	// Diagnose mode
 	diagnoseRecs := engine.Diagnose(context.Background(), "inst1", snapshot)
 

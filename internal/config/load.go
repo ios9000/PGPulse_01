@@ -9,6 +9,8 @@ import (
 	"github.com/knadh/koanf/providers/env"
 	"github.com/knadh/koanf/providers/file"
 	"github.com/knadh/koanf/v2"
+
+	"github.com/ios9000/PGPulse_01/internal/metrickey"
 )
 
 // Load reads configuration from the YAML file at path, applies
@@ -107,6 +109,13 @@ func validate(cfg *Config) error {
 
 	if err := validateAlerting(cfg); err != nil {
 		return err
+	}
+
+	// ML metric keys follow the naming standard (docs/metric-naming.md). Keys
+	// written with a retired name, or without a tier as older examples had
+	// them ("cache.hit_ratio"), are translated so they match stored data.
+	for i := range cfg.ML.Metrics {
+		cfg.ML.Metrics[i].Key = metrickey.Qualify(cfg.ML.Metrics[i].Key)
 	}
 
 	// ML forecast defaults.
