@@ -73,6 +73,16 @@ func (m *mockUserStore) Update(_ context.Context, id int64, fields auth.UpdateFi
 	if !ok {
 		return auth.ErrUserNotFound
 	}
+	newRole, newActive := u.Role, u.Active
+	if fields.Role != nil {
+		newRole = *fields.Role
+	}
+	if fields.Active != nil {
+		newActive = *fields.Active
+	}
+	if m.isLastSuperAdmin(u) && (newRole != string(auth.RoleSuperAdmin) || !newActive) {
+		return auth.ErrLastSuperAdmin
+	}
 	if fields.Role != nil {
 		u.Role = *fields.Role
 	}
@@ -110,9 +120,25 @@ func (m *mockUserStore) Delete(_ context.Context, id int64) error {
 	if !ok {
 		return auth.ErrUserNotFound
 	}
+	if m.isLastSuperAdmin(u) {
+		return auth.ErrLastSuperAdmin
+	}
 	delete(m.usersID, id)
 	delete(m.users, u.Username)
 	return nil
+}
+
+// isLastSuperAdmin mirrors the check PGUserStore makes inside its transaction.
+func (m *mockUserStore) isLastSuperAdmin(u *auth.User) bool {
+	if u.Role != string(auth.RoleSuperAdmin) || !u.Active {
+		return false
+	}
+	for _, other := range m.usersID {
+		if other.ID != u.ID && other.Role == string(auth.RoleSuperAdmin) && other.Active {
+			return false
+		}
+	}
+	return true
 }
 
 // newAuthTestServer creates an APIServer with auth enabled and a mock store.

@@ -37,8 +37,8 @@ The items most likely to matter for an accreditation decision:
 
 | Process | Default address | Protocol | Source |
 |---|---|---|---|
-| `pgpulse-server` with a config file | `:8080` (all interfaces) when neither `server.listen` nor `server.port` is set | HTTP | `internal/config/load.go:56-62` |
-| `pgpulse-server` started with `--target` and no config file | `:8989` (all interfaces) | HTTP | `main.go:48`, `main.go:109-111` |
+| `pgpulse-server` with a config file | `:8080` when neither `server.listen` nor `server.port` is set: all interfaces with auth on, `127.0.0.1` with auth off | HTTP | `internal/config/load.go` (`validate`), `internal/config/security.go` (`ResolveListen`) |
+| `pgpulse-server` started with `--target` and no config file | `127.0.0.1:8989` (auth is off in this mode) | HTTP | `main.go`, `internal/config/security.go` (`ResolveListen`) |
 | `pgpulse-server --mode=desktop` (build tag `desktop`) | no TCP listener; the router is handed to the Wails webview | in-process | `main.go:622-633` |
 | `pgpulse-agent` | `0.0.0.0:9187` | HTTP | `cmd/pgpulse-agent/main.go:39-42`, `internal/agent/server.go:50-60` |
 
@@ -191,7 +191,15 @@ database, so a deactivated or demoted user keeps access until the access token e
 Login is rate-limited to 10 failures per 15 minutes per client IP, on `POST /auth/login` only
 (`server.go:86-89`, `:191-194`; `internal/auth/ratelimit.go:28-79`).
 
-### 4.2 Auth-disabled mode (the default)
+### 4.2 Auth-disabled mode
+
+> **Changed by security fix 1 (December 2026).** Auth is now on by default whenever `storage.dsn` is set; it is
+> off only with `auth.enabled: false`, with `--no-auth`, or without storage (live mode). With auth off the server
+> listens on loopback only: an address without a host is narrowed to `127.0.0.1` and any other host is refused
+> unless `--allow-remote-no-auth` is given (`internal/config/security.go`, `ResolveListen`). The example JWT
+> secrets and the `changeme` initial admin password are rejected at startup. The rest of this section describes
+> what auth-off mode grants, which has not changed; the line references are those of the reviewed commit.
+
 
 `auth.enabled` defaults to `false` (`internal/config/config.go:95`) and `--no-auth` forces it off
 (`main.go:100-102`). Auth also requires `storage.dsn` (`internal/config/load.go:273-275`), so live (in-memory) mode
@@ -552,7 +560,8 @@ in production builds (`web/src/main.tsx:4`, `:29`).
 Each item is a fact about the current code, ordered roughly by severity. None is fixed by the change that added this
 document.
 
-1. **Auth off by default; auth-off means implicit `super_admin` for every caller**, on all interfaces, including
+1. *(Addressed by security fix 1, December 2026: auth is on by default with storage, and an auth-off server
+   listens on loopback only. See 4.2.)* **Auth off by default; auth-off means implicit `super_admin` for every caller**, on all interfaces, including
    session terminate and EXPLAIN ANALYZE (`internal/config/config.go:95`; `internal/auth/middleware.go:33-46`;
    `server.go:377-525`). Live mode cannot enable auth (`internal/config/load.go:273-275`).
 2. **No TLS on the server or agent listeners** (`main.go:644`; `internal/agent/server.go:60`).

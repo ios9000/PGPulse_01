@@ -1,3 +1,18 @@
+## [M16 security fix 1] — 2026-12-18 — fail-closed authentication
+
+Findings 1.1 and 1.2 of `docs/security/REVIEW-2026-11.md`.
+
+### Changed (breaking)
+- **Auth is on by default when `storage.dsn` is set.** A config with storage and no `auth.enabled` key now needs `auth.jwt_secret` (and `auth.initial_admin` for the first start). To keep running without auth, set `auth.enabled: false` or pass `--no-auth`.
+- **With auth off the server listens on loopback only.** An address without a host (`:8989`, `:8080`) is narrowed to `127.0.0.1` with a warning. Any other host is refused at startup unless the new `--allow-remote-no-auth` flag is given. This applies to live mode (`--target`), which cannot have auth.
+- **Example secrets are rejected.** Startup fails when `auth.jwt_secret` or `auth.refresh_secret` is one of the published example values, or when `auth.initial_admin.password` is `changeme`, `CHANGE_ME` or `change-me`. The first start also refuses an empty initial admin username or password.
+- The shipped configs (`pgpulse.yml`, `configs/pgpulse.example.yml`, `config.sample.yaml`, the desktop examples) have `auth.enabled: true` with empty secrets to fill in.
+
+### Added
+- Startup warning when the `admin` account, or the account named in `auth.initial_admin`, still has one of the example passwords.
+
+---
+
 ## [M16] — 2026-12-18 — docs: roadmap commitment and M16 scope
 
 ### Changed

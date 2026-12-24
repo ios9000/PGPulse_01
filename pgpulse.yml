@@ -17,18 +17,22 @@ storage:
   retention_days: 30     # delete metric data older than this many days
 
 # Authentication — JWT-based auth and RBAC.
-# When disabled (default), all API endpoints are open (no token required).
-# When enabled, a storage DSN is required and jwt_secret must be ≥ 32 characters.
+# On by default whenever storage.dsn is set. The server will not start until
+# jwt_secret holds at least 32 random characters (openssl rand -base64 32) and
+# initial_admin.password is set; the old example values are rejected.
+# With enabled: false all API endpoints are open (every request is super_admin),
+# and the server only listens on a loopback address unless it is started with
+# --allow-remote-no-auth.
 auth:
-  enabled: false
-  jwt_secret: "change-me-to-at-least-32-characters-long"
+  enabled: true
+  jwt_secret: ""      # REQUIRED: at least 32 random characters
   refresh_secret: ""  # separate secret for refresh tokens; defaults to jwt_secret if empty
   access_token_ttl: 24h
   refresh_token_ttl: 168h   # 7 days
   bcrypt_cost: 12
   initial_admin:
     username: "admin"
-    password: "changeme"  # hashed on startup; change immediately
+    password: ""  # REQUIRED for the first start; hashed on startup. Remove once the admin exists.
 
 # Alerting — threshold-based alert rules with hysteresis.
 # When enabled, evaluates collected metrics against rules and fires alerts.

@@ -202,7 +202,7 @@ export function PlaybookDetail() {
             )}
           </div>
 
-          {can('alert_management') && (
+          {can('instance_management') && !playbook.is_builtin && (
             <Link
               to={`/playbooks/${playbook.id}/edit`}
               className="inline-flex items-center gap-2 rounded-md border border-pgp-border px-3 py-2 text-sm text-pgp-text-secondary hover:bg-pgp-bg-hover hover:text-pgp-text-primary"
@@ -212,7 +212,7 @@ export function PlaybookDetail() {
             </Link>
           )}
 
-          {can('user_management') && playbook.status === 'draft' && (
+          {can('instance_management') && playbook.status === 'draft' && (
             <button
               onClick={handlePromote}
               disabled={promote.isPending}
@@ -222,7 +222,7 @@ export function PlaybookDetail() {
             </button>
           )}
 
-          {can('alert_management') && playbook.status === 'stable' && (
+          {can('instance_management') && playbook.status === 'stable' && (
             <button
               onClick={handleDeprecate}
               disabled={deprecate.isPending}

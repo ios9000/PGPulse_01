@@ -68,6 +68,7 @@ No config file and no storage database needed:
 ```
 
 Then open <http://localhost:8989>.
+- Live mode has no authentication, so the server listens on `127.0.0.1` only. To reach it from another machine, use an SSH tunnel or a reverse proxy, or pass `--allow-remote-no-auth` and accept that anyone who can reach the port has full access.
 - Metrics stay in memory for 2 hours (`--history`).
 - Live mode shows the monitoring dashboards only. Alerting, authentication, ML, RCA, remediation, playbooks and forecasting need persistent mode.
 
@@ -80,8 +81,9 @@ cp config.sample.yaml pgpulse.yml   # configs/pgpulse.example.yml is a fuller ex
 ```
 
 - **Listen address:** with a config file the server listens on `:8080` unless `server.listen` is set.
+- **Authentication:** on by default when `storage.dsn` is set. The server refuses to start until `auth.jwt_secret` has at least 32 random characters (`openssl rand -base64 32`); the example secrets and the `changeme` admin password are rejected. With `auth.enabled: false` every request is served as `super_admin`, so the server listens on loopback only: an address without a host is narrowed to `127.0.0.1`, and any other host is refused unless `--allow-remote-no-auth` is given.
 - **Storage:** PGPulse applies its own migrations to the `storage.dsn` database on startup.
-- **Initial admin:** when `auth.enabled` is true and no users exist yet, the first start creates a `super_admin` from `auth.initial_admin` and logs `created initial admin user — change password immediately`.
+- **Initial admin:** when auth is on and no users exist yet, the first start creates a `super_admin` from `auth.initial_admin` and logs `created initial admin user — change password immediately`.
 
 ### Docker Compose
 
@@ -104,9 +106,10 @@ Then open <http://localhost:8080> and sign in as `admin` with `PGPULSE_ADMIN_PAS
 |---|---|---|
 | `--target DSN` | | PostgreSQL connection string (live mode) |
 | `--target-host`, `--target-port`, `--target-user`, `--target-password`, `--target-dbname` | –, `5432`, `pgpulse_monitor`, –, `postgres` | The same target as separate fields |
-| `--listen ADDR:PORT` | `:8989` with `--target` | HTTP listen address |
+| `--listen ADDR:PORT` | `:8989` with `--target` | HTTP listen address. Loopback only while auth is off |
 | `--history DURATION` | `2h` | In-memory retention in live mode |
-| `--no-auth` | | Disable authentication |
+| `--no-auth` | | Disable authentication. The server then listens on loopback only |
+| `--allow-remote-no-auth` | | With auth off, allow a non-loopback listen address. Every request is served as `super_admin` |
 | `--config PATH` | `pgpulse.yml` | Config file |
 
 ### PostgreSQL user

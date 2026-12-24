@@ -267,6 +267,9 @@ func (s *APIServer) handleUpdateUser(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "BAD_REQUEST", "cannot deactivate your own account")
 		return
 	}
+	if _, ok := s.loadManageableUser(w, r, claims, id); !ok {
+		return
+	}
 	// Only super_admin can promote to super_admin or roles_admin.
 	if req.Role != nil {
 		if !auth.ValidRole(*req.Role) {
@@ -281,7 +284,14 @@ func (s *APIServer) handleUpdateUser(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if err := s.userStore.Update(r.Context(), id, auth.UpdateFields{Role: req.Role, Active: req.Active}); err != nil {
-		writeError(w, http.StatusInternalServerError, "INTERNAL_ERROR", "failed to update user")
+		switch {
+		case errors.Is(err, auth.ErrLastSuperAdmin):
+			writeError(w, http.StatusBadRequest, "BAD_REQUEST", "cannot demote or deactivate the last active super admin")
+		case errors.Is(err, auth.ErrUserNotFound):
+			writeError(w, http.StatusNotFound, "NOT_FOUND", "user not found")
+		default:
+			writeError(w, http.StatusInternalServerError, "INTERNAL_ERROR", "failed to update user")
+		}
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]string{"status": "updated"})
@@ -290,6 +300,33 @@ func (s *APIServer) handleUpdateUser(w http.ResponseWriter, r *http.Request) {
 // adminResetPasswordRequest is the JSON body for PUT /api/v1/auth/users/{id}/password.
 type adminResetPasswordRequest struct {
 	NewPassword string `json:"new_password"`
+}
+
+// loadManageableUser fetches the target user and checks that the caller may
+// change it. Only a super_admin may update, deactivate, delete or reset the
+// password of an account whose current role is super_admin or roles_admin;
+// without this a roles_admin could take over a super_admin account.
+// It writes the error response and returns false when the request must stop.
+func (s *APIServer) loadManageableUser(w http.ResponseWriter, r *http.Request, claims *auth.Claims, id int64) (*auth.User, bool) {
+	if claims == nil {
+		writeError(w, http.StatusUnauthorized, "UNAUTHORIZED", "authentication required")
+		return nil, false
+	}
+	user, err := s.userStore.GetByID(r.Context(), id)
+	if err != nil {
+		if errors.Is(err, auth.ErrUserNotFound) {
+			writeError(w, http.StatusNotFound, "NOT_FOUND", "user not found")
+			return nil, false
+		}
+		writeError(w, http.StatusInternalServerError, "INTERNAL_ERROR", "failed to fetch user")
+		return nil, false
+	}
+	privileged := user.Role == string(auth.RoleSuperAdmin) || user.Role == string(auth.RoleRolesAdmin)
+	if privileged && auth.Role(claims.Role) != auth.RoleSuperAdmin {
+		writeError(w, http.StatusForbidden, "FORBIDDEN", "only super_admin can change a super_admin or roles_admin account")
+		return nil, false
+	}
+	return user, true
 }
 
 func (s *APIServer) handleDeleteUser(w http.ResponseWriter, r *http.Request) {
@@ -306,30 +343,20 @@ func (s *APIServer) handleDeleteUser(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	user, err := s.userStore.GetByID(r.Context(), id)
-	if err != nil {
-		if errors.Is(err, auth.ErrUserNotFound) {
-			writeError(w, http.StatusNotFound, "NOT_FOUND", "user not found")
-			return
-		}
-		writeError(w, http.StatusInternalServerError, "INTERNAL_ERROR", "failed to fetch user")
+	if _, ok := s.loadManageableUser(w, r, claims, id); !ok {
 		return
 	}
 
-	if user.Role == string(auth.RoleSuperAdmin) {
-		count, err := s.userStore.CountActiveByRole(r.Context(), string(auth.RoleSuperAdmin))
-		if err != nil {
-			writeError(w, http.StatusInternalServerError, "INTERNAL_ERROR", "failed to check super admin count")
-			return
-		}
-		if count <= 1 {
-			writeError(w, http.StatusBadRequest, "BAD_REQUEST", "cannot delete the last active super admin")
-			return
-		}
-	}
-
+	// The store enforces "at least one active super_admin" atomically.
 	if err := s.userStore.Delete(r.Context(), id); err != nil {
-		writeError(w, http.StatusInternalServerError, "INTERNAL_ERROR", "failed to delete user")
+		switch {
+		case errors.Is(err, auth.ErrLastSuperAdmin):
+			writeError(w, http.StatusBadRequest, "BAD_REQUEST", "cannot delete the last active super admin")
+		case errors.Is(err, auth.ErrUserNotFound):
+			writeError(w, http.StatusNotFound, "NOT_FOUND", "user not found")
+		default:
+			writeError(w, http.StatusInternalServerError, "INTERNAL_ERROR", "failed to delete user")
+		}
 		return
 	}
 
@@ -355,12 +382,7 @@ func (s *APIServer) handleAdminResetPassword(w http.ResponseWriter, r *http.Requ
 		return
 	}
 
-	if _, err := s.userStore.GetByID(r.Context(), id); err != nil {
-		if errors.Is(err, auth.ErrUserNotFound) {
-			writeError(w, http.StatusNotFound, "NOT_FOUND", "user not found")
-			return
-		}
-		writeError(w, http.StatusInternalServerError, "INTERNAL_ERROR", "failed to fetch user")
+	if _, ok := s.loadManageableUser(w, r, auth.ClaimsFromContext(r.Context()), id); !ok {
 		return
 	}
 
