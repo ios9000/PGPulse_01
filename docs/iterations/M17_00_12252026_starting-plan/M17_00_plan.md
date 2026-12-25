@@ -25,12 +25,12 @@ Recommendation: start track A and track B in parallel. Track A is independent of
 |---|---|
 | Demo provisioning fix not yet run on a fresh VM | The M17 exit criterion is reproduced on the demo kit |
 | Agent OS metrics path has unit tests only | The OS tier is the last link of a cross-tier chain |
-| `docs/CODEBASE_DIGEST.md` is out of date (still lists the old `os_metrics.method` default) | Regenerated whole at iteration end per `.claude/rules/codebase-digest-rules.md` |
-| No save point since `SAVEPOINT_MH_01_20260929.md` | `.claude/rules/Save_Point_System.md` asks for one at each completed milestone |
+| ~~`docs/CODEBASE_DIGEST.md` out of date~~ | Done 2026-12-25: brought up to master `ff0c7ad` |
+| ~~No save point since `SAVEPOINT_MH_01_20260929.md`~~ | Done 2026-12-25: `docs/save-points/SAVEPOINT_M16_20261225.md` |
 | The metrics API returns one value per key and drops labels (noted in the metric naming work) | PgBouncer and HAProxy metrics are per pool and per backend; they cannot be shown or reasoned about until labelled series are returned separately |
 | `/confirm` and `/approve` on playbook runs do nothing; remediate and dangerous steps always roll back | Fix 7 asks for real approval records; the two belong in one change |
 
-Proposed first housekeeping step (M17_01, documentation only): regenerate the digest and write `SAVEPOINT_M16_20261225.md`.
+Both were done on 2026-12-25 together with this plan (see the two rows marked done below).
 
 ## 3. Track A — Hardening
 
@@ -104,7 +104,7 @@ C9 is the exit criterion. `deploy/demo` today has a single PostgreSQL scenario s
 
 ## 6. Proposed first three pieces of work
 
-1. M17_01: regenerate the codebase digest and write the M16 save point.
+1. Run the two carried-over verifications (fresh demo VM, live agent) and regenerate `docs/conformance/`, which dates from 2026-12-18.
 2. A1 and A2: retention for the three settings, then the dependency upgrade with CI scanners.
 3. The cluster-entity spec, with the corrections in section 4.2 applied to the three drafts in the same pull request.
 

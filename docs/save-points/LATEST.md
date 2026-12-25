@@ -1,27 +1,33 @@
 # PGPulse — Save Point
 
-**Save Point:** MH_01 — Repository Hygiene (after M15_01)
-**Date:** 2026-09-29
-**Commit:** 664dea406aa550a95a12a4ae221c749ecf736ed0
+**Save Point:** M16 — Cut the anchor
+**Date:** 2026-12-25
+**Commit:** ff0c7ad (master, merge of pull request 25)
 **Developer:** Archer
-**AI Tool:** Claude.ai (Opus 4.6) + Claude Code 2.1.63+ (Agent Teams, bash works on Windows); MH_01 by Claude Code (Opus 5.5)
+**AI Tool:** Claude Code in cloud sessions (claude.ai project threads); earlier milestones: Claude.ai (Opus 4.6) + Claude Code 2.1.63+ (Agent Teams) on Windows
 
 ---
 
 ## 1. PROJECT IDENTITY
 
-**Name:** PGPulse — PostgreSQL Health & Activity Monitor
+**Name:** PGPulse — fleet incident intelligence for PostgreSQL
 **Repo:** https://github.com/ios9000/PGPulse_01
 **Go module:** github.com/ios9000/PGPulse_01
 **License:** All rights reserved (stated in the README and the Windows installer; no LICENSE file)
 
 ### What PGPulse Does
 
-PGPulse is a real-time PostgreSQL monitoring, alerting, anomaly detection, root cause analysis, guided remediation, and maintenance forecasting tool built in Go. It connects to one or more PostgreSQL instances via pg_monitor role, collects ~148 metrics (ported from 76 legacy PGAM queries plus new collectors), stores time-series data in PostgreSQL/TimescaleDB, evaluates 23 alert rules (including ML-based forecast alerts), performs automated root cause analysis with 20 causal chains, generates remediation recommendations via 25 adviser rules, provides step-by-step guided remediation playbooks, and predicts maintenance needs with real-time ETA estimation for VACUUM, ANALYZE, REINDEX, and BASEBACKUP operations — all through an embedded React web UI with 80 API endpoints.
+PGPulse is a fleet incident-intelligence system for PostgreSQL with cross-tier root cause analysis. Its product form is a DBA agent system in two parts: PGPulse is the evidence layer, and DBPortal (a separate product, not in this repository) is the execution layer with human approval. PGPulse collects, correlates and explains; it does not execute changes on its own in the target design.
 
-PGPulse implements a five-layer operational stack: (1) Alerting — threshold and forecast-based alerts with email notifications; (2) Adviser — rule-based remediation recommendations triggered by metrics and alerts; (3) Root Cause Analysis — causal graph traversal with 20 chains, ML and threshold-based anomaly detection, incident timelines, confidence scoring, and auto-trigger on CRITICAL alerts; (4) Guided Remediation Playbooks — step-by-step executable playbooks with inline SQL execution, tier-based safety (diagnostic/remediate/dangerous/external), branching logic, concurrency guards, and implicit feedback collection; (5) Maintenance Forecasting — operation tracking with WMA-based ETA estimation, threshold projection for autovacuum/autoanalyze needs using linear regression on historical metrics, and confidence-level indicators. DBAs can cancel/terminate sessions, run on-demand EXPLAIN plans, compare pg_settings across instances, browse auto-captured query plan history, view temporal settings timelines, monitor logical replication, and follow guided playbooks to resolve incidents. The new forecast subsystem tracks active maintenance operations, computes WMA-based ETAs with confidence levels, and projects when autovacuum/autoanalyze thresholds will be crossed using linear regression on historical metrics.
+What the code does today: it connects to one or more PostgreSQL instances with the pg_monitor role, collects 206 metric keys through 27 collectors (PostgreSQL instance, per-database, replication, progress, statements, locks, OS, Patroni and etcd), stores them in PostgreSQL or TimescaleDB, evaluates 23 alert rules (threshold and ML forecast based), runs root cause analysis over a causal graph of 20 chains, produces remediation recommendations from 25 adviser rules, offers guided remediation playbooks with a four-tier safety model, and forecasts maintenance needs (VACUUM, ANALYZE, REINDEX, base backup) with ETA estimation. An embedded React web UI serves all of it over 96 API endpoints.
 
-It supports PostgreSQL 14-18 via version-adaptive SQL gates, runs as a single binary with the frontend embedded via go:embed, provides JWT authentication with 4-role RBAC, and optionally runs as a desktop application via Wails v3 with system tray integration. Instances can be managed through the web UI (add/edit/delete, CSV bulk import) with YAML seeding on startup and orchestrator hot-reload every 60 seconds.
+It supports PostgreSQL 14–18 through version-adaptive SQL gates, runs as a single binary with the frontend embedded via go:embed, uses JWT authentication with four roles, and can run as a Windows desktop application through Wails v3 (frozen at M12_01). OS metrics come from `pgpulse-agent` by default; the SQL path over `pg_read_file()` is an explicit opt-in. Authentication is on by default and the server refuses the example JWT secret and placeholder admin passwords.
+
+Where it is going: M17 makes the cluster, not the instance, the entity PGPulse reasons about, adds PgBouncer and HAProxy collectors and a tier-adapter endpoint for external evidence, and lets an RCA chain start or end outside PostgreSQL. M18 (operation forecasting) and M19 (agent loop) are outlines whose scope is confirmed when M17 meets its exit criteria.
+
+### Origin (historical)
+
+PGPulse began as a rewrite of PGAM, a 2019 PHP PostgreSQL activity monitor. That lineage was closed in M16: its documents are archived under `docs/archive/pgam/`, lineage comments were removed from the code, and nothing further is ported from it. Section 4 keeps the record for history only.
 
 ---
 
@@ -180,6 +186,16 @@ It supports PostgreSQL 14-18 via version-adaptive SQL gates, runs as a single bi
 | DMH4 | No passwords in the repository | Configs and docs use `CHANGE_ME`; demo scripts read `MONITOR_PASS`, `REPL_PASS` and `ADMIN_PASS` from the environment; docker-compose reads `POSTGRES_PASSWORD`; the demo VM is `demo.example.com` | No real credentials or hosts in the tree | 2026-09-29 |
 | DMH5 | License: all rights reserved | Stated in the README and the Windows installer (replaces the MIT text); no LICENSE file | Owner decision | 2026-09-29 |
 | DMH6 | The legacy repository is not linked | Links removed from the tree and from history | Owner decision | 2026-09-29 |
+| D800 | PGPulse is the evidence layer; DBPortal is the execution layer with human approval | Chosen over a standalone monitoring product and over PGPulse executing its own playbooks | 2026-12-18 |
+| D801 | Only M16 and M17 are committed; M18 and M19 are outlines | Both depend on DBPortal's execution seam, which is not in this repository; scope is confirmed at M17 exit | 2026-12-18 |
+| D802 | Security fixes 1–6 of `docs/security/REVIEW-2026-11.md` in M16, fixes 7–13 in M17, one pull request per fix | Fixes 1–6 are required before PGPulse is reachable from anything but localhost | 2026-12-18 |
+| D803 | PGAM lineage archived, not deleted | `docs/archive/pgam/` is read-only history; no new "PGAM query #N" comments | 2026-12-18 |
+| D804 | Fail closed on authentication | Auth on by default; loopback-only listener when it is off; example JWT secret and placeholder admin passwords rejected | 2026-12-24 |
+| D805 | One metric naming standard: tier first (`pg.`, `os.`, `cluster.`), unit in the last segment | `docs/metric-naming.md`; the catalog in `internal/metrickey` fails the build on a key nobody stores; retired names still accepted by the API | 2026-12-24 |
+| D806 | `storage.retention_days` is applied by a retention worker | Whole chunks dropped on TimescaleDB, batched deletes on plain PostgreSQL; a negative value keeps everything | 2026-12-24 |
+| D807 | The three other retention settings (`settings_snapshot`, `rca`, `playbooks.run_retention_days`) wait for M17 | Kept M16 focused | 2026-12-24 |
+| D808 | `os_metrics.method` defaults to `agent`; `sql` is an explicit opt-in; one OS path per instance; unknown values stop the server | The `pg_read_file()` path needs extra grants and is the weaker default | 2026-12-25 |
+| D809 | `configs/pgpulse.yml` keeps `storage.use_timescaledb: false` | It is the plain-PostgreSQL development config; example configs and Docker Compose keep `true` | 2026-12-25 |
 
 ---
 
@@ -187,284 +203,656 @@ It supports PostgreSQL 14-18 via version-adaptive SQL gates, runs as a single bi
 
 ### Summary
 
-- **Go files:** 302 (50,109 lines)
-- **TypeScript files:** 175 (17,438 lines)
-- **Metric keys:** ~200 (static count from collector code; CODEBASE_DIGEST.md still says 148)
-- **API endpoints:** 96 route registrations with auth enabled (CODEBASE_DIGEST.md still says 80)
-- **Collectors:** 26 (instance-level) + 1 (per-database, 17 queries)
-- **SQL migrations:** 19
+- **Go files:** 340 (59,338 lines)
+- **TypeScript files:** 187 (18,094 lines)
+- **Metric keys:** 206 (`internal/metrickey/catalog.go`)
+- **API endpoints:** 96
+- **Collectors:** 26 instance-level + 1 per-database
+- **Alert rules:** 23; **adviser rules:** 25; **RCA chains:** 20; **seed playbooks:** 10
+- **SQL migrations:** 22
+- **Tracked files:** 980
+- **CI on this commit:** `build` and `web` jobs green
+- `docs/CODEBASE_DIGEST.md` (regenerated 2026-12-25) holds the per-file inventory, every metric key, every route and every config key.
 
 ### File Tree (at save point)
 
-```
-.claude/
-  CLAUDE.md
-  rules/
-    Chat_Transition_Process.md
-    Save_Point_System.md
-    architecture.md
-    code-style.md
-    codebase-digest-rules.md
-    postgresql.md
-    security.md
-  settings.json
+From `git ls-files`. Iteration folders, `web/src` subfolders, the archive and the committed demo bundle are shown as counts; `docs/CODEBASE_DIGEST.md` lists the source files one by one.
 
-.github/workflows/ci.yml
+```
+.claude/CLAUDE.md
+.claude/rules/Chat_Transition_Process.md
+.claude/rules/Save_Point_System.md
+.claude/rules/architecture.md
+.claude/rules/code-style.md
+.claude/rules/codebase-digest-rules.md
+.claude/rules/postgresql.md
+.claude/rules/security.md
+.claude/settings.json
+.dockerignore
 .gitattributes
+.github/workflows/ci.yml
+.github/workflows/conformance.yml
 .gitignore
 .golangci.yml
 Makefile
 README.md
+build/pgpulse-demo/  (13 files)
+cmd/icongen/main.go
+cmd/pgpulse-agent/main.go
+cmd/pgpulse-server/desktop.go
+cmd/pgpulse-server/desktop_stub.go
+cmd/pgpulse-server/main.go
+cmd/pgpulse-server/main_test.go
 config.sample.yaml
-
-cmd/
-  icongen/main.go
-  pgpulse-agent/main.go
-  pgpulse-server/
-    desktop.go
-    desktop_stub.go
-    main.go
-
-configs/
-  pgpulse-agent.example.yml
-  pgpulse.example.yml
-  pgpulse.yml
-
-deploy/
-  demo/
-    Makefile.demo, README.md, provision scripts
-    chaos/ — 10 chaos injection scripts
-  systemd/pgpulse-agent.service
-
-internal/
-  agent/
-    osmetrics.go, osmetrics_linux.go, osmetrics_stub.go, osmetrics_test.go
-    scraper.go, scraper_test.go, server.go
-  alert/
-    adapter.go, alert.go, alert_test.go
-    dispatcher.go, dispatcher_test.go
-    evaluator.go, evaluator_forecast_test.go, evaluator_test.go
-    forecast.go, notifier.go, notifier/email.go, notifier/email_test.go
-    nullstore.go, pgstore.go, pgstore_test.go
-    remediation.go, rules.go, rules_test.go
-    seed.go, seed_test.go, store.go
-    template.go, template_test.go
-  api/
-    activity.go, activity_test.go
-    alerts.go, alerts_test.go
-    auth.go, auth_test.go
-    connprovider.go
-    databases.go, explain.go, forecast.go
-    forecast_maint.go, forecast_maint_test.go
-    handler_locks.go, handler_locks_test.go
-    handler_progress.go, handler_progress_test.go
-    handler_report_html.go
-    handler_snapshots.go, handler_snapshots_test.go
-    handler_statements.go, handler_statements_test.go
-    health.go, health_test.go, helpers_test.go
-    instances.go, instances_crud.go, instances_test.go
-    logical_replication.go
-    metrics.go, metrics_test.go
-    middleware.go, middleware_test.go
-    os.go, plan_handlers.go
-    playbooks.go (652 lines — 19 handlers)
-    rca.go
-    remediation.go, remediation_test.go
-    replication.go, replication_test.go
-    response.go, server.go
-    session_actions.go
-    settings_handlers.go
-    static.go
-  auth/
-    jwt.go, jwt_test.go
-    middleware.go, middleware_test.go
-    password.go, password_test.go
-    ratelimit.go, ratelimit_test.go
-    rbac.go, rbac_test.go
-    store.go, store_test.go
-  cluster/
-    etcd/ — fallback.go, http.go, noop.go, provider.go, shell.go + tests
-    patroni/ — fallback.go, rest.go, noop.go, provider.go, shell.go + tests
-  collector/
-    base.go, cache.go, checkpoint.go, cluster.go, collector.go
-    connections.go, database.go, database_sizes.go
-    extensions.go, io_stats.go, lock_tree.go
-    long_transactions.go, os.go, os_sql.go
-    progress_maintenance.go, progress_operations.go, progress_vacuum.go
-    registry.go, replication_lag.go, replication_slots.go, replication_status.go
-    server_info.go, settings.go, statements_config.go, statements_top.go
-    transactions.go, wait_events.go
-    + _test.go files for all collectors
-    testutil_test.go
-  config/
-    config.go, config_test.go, load.go
-  desktop/
-    app.go, app_test.go, dialog.go, dialog_bindings.go
-    icon.go, notifications.go, settings.go
-    stub.go, tray.go, tray_test.go
-  forecast/
-    types.go, store.go, pgstore.go, pgstore_test.go
-    nullstore.go, engine.go
-    tracker.go, tracker_test.go
-    eta.go, eta_test.go
-    evaluator.go, evaluator_test.go
-    threshold.go, threshold_test.go
-  ml/
-    baseline.go, baseline_test.go, config.go
-    detector.go, detector_alert.go, detector_alert_test.go, detector_test.go
-    errors.go, forecast.go, lister.go, persistence.go
-    linear.go, linear_test.go, wma.go, wma_test.go
-  mlerrors/
-    errors.go
-  orchestrator/
-    db_runner.go, group.go, group_test.go
-    logstore.go, logstore_test.go
-    noop.go, orchestrator.go, orchestrator_test.go, runner.go
-  plans/
-    capture.go, capture_test.go, retention.go, store.go
-  playbook/
-    executor.go, executor_test.go
-    feedback_worker.go
-    interpreter.go, interpreter_test.go
-    nullstore.go, pgstore.go
-    resolver.go, resolver_test.go
-    seed.go
-    seed_checkpoint.go, seed_connections.go, seed_disk.go
-    seed_locks.go, seed_longtx.go, seed_query.go
-    seed_replication.go, seed_vacuum.go, seed_wal.go, seed_wraparound.go
-    store.go, types.go
-  rca/
-    anomaly.go, anomaly_test.go
-    chains.go, chains_test.go, config.go
-    engine.go, engine_test.go
-    graph.go, graph_test.go
-    incident.go
-    nullstore.go, nullstore_test.go
-    ontology.go
-    pgstore.go, pgstore_test.go
-    settings.go, settings_adapter.go, settings_adapter_test.go
-    statement_source.go, statement_source_test.go
-    statsource.go, store.go, trigger.go
-  remediation/
-    adapter.go, background.go, background_test.go
-    engine.go, engine_test.go
-    hooks.go, metricsource.go
-    nullstore.go, pgstore.go, pgstore_test.go
-    rule.go, rules_os.go, rules_pg.go, rules_test.go
-    store.go, urgency.go
-  settings/
-    diff.go, diff_test.go, snapshot.go, store.go
-  statements/
-    capture.go, capture_test.go
-    diff.go, diff_test.go
-    insights.go, insights_test.go
-    nullstore.go, pgstore.go
-    report.go, report_test.go
-    store.go, types.go
-  storage/
-    instances.go, memory.go, memory_test.go
-    migrate.go, migrate_test.go
-    migrations/001-019.sql
-    pgstore.go, pgstore_test.go
-    pool.go, pool_test.go, queries.go
-  version/
-    gate.go, version.go
-
-web/
-  src/
-    App.tsx, index.css, main.tsx
-    components/
-      admin/ — 10 components
-      advisor/ — 4 components
-      alerts/ — 7 components
-      auth/ — 3 components
-      charts/ — 3 components
-      fleet/ — 1 component
-      forecast/ — 5 components (ETABadge, ETAConfidenceIndicator, NeedForecastCard, NeedForecastTable, OperationHistoryTable)
-      layout/ — 5 components
-      playbook/ — 11 components (M14_04)
-      rca/ — 11 components
-      server/ — 17 components
-      shared/ — 2 components
-      snapshots/ — 7 components
-      ui/ — 10 components
-      + 7 standalone components
-    hooks/ — 25 hook files (includes useMaintenanceForecast.ts)
-    lib/ — 9 utility files
-    pages/ — 22 page files (5 playbook pages from M14_04)
-    stores/ — 5 Zustand stores
-    types/ — 4 type definition files
-  public/, package.json, tsconfig.json, vite.config.ts, etc.
-
-docs/
-  README.md
-  CODEBASE_DIGEST.md
-  PGPulse_Development_Strategy_v2.md
-  roadmap.md
-  iterations/
-    M14_01_03212026_rca-engine/
-    M14_02_03212026_rca-ui/
-    M14_03_03222026_expansion-calibration/
-    M14_04_03242026_guided-remediation/
-    M15_01_03282026_maintenance-forecasting/
-    HANDOFF_M14_04_to_M15.md
-    + earlier iteration directories
-  save-points/
-    SAVEPOINT_M14_20260326.md
-    SAVEPOINT_M15_01_20260328.md
-    LATEST.md
+configs/pgpulse-agent.example.yml
+configs/pgpulse.example.yml
+configs/pgpulse.yml
+deploy/demo/Makefile.demo
+deploy/demo/README.md
+deploy/demo/bloat-generator.sh
+deploy/demo/cache-thrash.sh
+deploy/demo/chaos/Makefile.demo
+deploy/demo/chaos/README.md
+deploy/demo/chaos/bloat-generator.sh
+deploy/demo/chaos/cache-thrash.sh
+deploy/demo/chaos/cleanup-all.sh
+deploy/demo/chaos/connection-flood.sh
+deploy/demo/chaos/lock-contention.sh
+deploy/demo/chaos/logical-repl-pause.sh
+deploy/demo/chaos/long-transaction.sh
+deploy/demo/chaos/provision.sh
+deploy/demo/chaos/query-regression.sh
+deploy/demo/chaos/replication-lag.sh
+deploy/demo/chaos/settings-drift.sh
+deploy/demo/cleanup-all.sh
+deploy/demo/connection-flood.sh
+deploy/demo/lock-contention.sh
+deploy/demo/logical-repl-pause.sh
+deploy/demo/long-transaction.sh
+deploy/demo/provision.sh
+deploy/demo/query-regression.sh
+deploy/demo/replication-lag.sh
+deploy/demo/settings-drift.sh
+deploy/docker/.env.example
+deploy/docker/Dockerfile
+deploy/docker/docker-compose.yml
+deploy/docker/initdb/10-pgpulse-monitor.sh
+deploy/helm/.gitkeep
+deploy/nsis/DESKTOP_README.md
+deploy/nsis/DESKTOP_SETUP_GUIDE.md
+deploy/nsis/DESKTOP_USER_GUIDE.md
+deploy/nsis/configs/pgpulse.example.yml
+deploy/nsis/license.txt
+deploy/nsis/pgpulse.nsi
+deploy/systemd/.gitkeep
+deploy/systemd/pgpulse-agent.service
+docs/CHANGELOG.md
+docs/CODEBASE_DIGEST.md
+docs/HANDOFF_MW_01_to_next.md
+docs/PGPulse_Development_Strategy_v2.md
+docs/README.md
+docs/RESTORE_CONTEXT.md
+docs/archive/  (2 files)
+docs/collectors.md
+docs/conformance/README.md
+docs/conformance/results.json
+docs/desktop/DESKTOP_EMAIL_ALERTS_GUIDE.md
+docs/desktop/DESKTOP_README.md
+docs/desktop/DESKTOP_SETUP_GUIDE.md
+docs/desktop/DESKTOP_USER_GUIDE.md
+docs/desktop/pgpulse-desktop-example.yml
+docs/iterations/  (34 files)
+docs/iterations/M0_01_02262026_project-setup/  (4 files)
+docs/iterations/M10_01_03162026_advisor-background-eval/  (6 files)
+docs/iterations/M11_01_03162026_pgss-snapshots/  (6 files)
+docs/iterations/M11_02_03162026_query-insights-ui/  (6 files)
+docs/iterations/M12_01_03172026_core-desktop/  (5 files)
+docs/iterations/M12_02_03172026_ux-installer/  (7 files)
+docs/iterations/M14_01_03212026_rca-engine/  (6 files)
+docs/iterations/M14_02_03212026_rca-ui/  (6 files)
+docs/iterations/M14_03_03222026_expansion-calibration/  (8 files)
+docs/iterations/M14_04_03242026_guided-remediation/  (8 files)
+docs/iterations/M15_01_03282026_maintenance-forecasting/  (6 files)
+docs/iterations/M17_00_12252026_starting-plan/  (1 files)
+docs/iterations/M1_01_02252026_collector-instance/  (7 files)
+docs/iterations/M1_02_02262026_replication/  (1 files)
+docs/iterations/M1_02a_02252026_interface-refactor/  (3 files)
+docs/iterations/M1_02b_02252026_replication-collectors/  (3 files)
+docs/iterations/M1_03_02262026_progress-checkpoint-bgwriter/  (5 files)
+docs/iterations/M1_04_02262026_statements/  (4 files)
+docs/iterations/M1_05_02262026_Locks-Wait-Events-Collectors/  (4 files)
+docs/iterations/M2_01_02262026_config-orchestrator/  (4 files)
+docs/iterations/M2_02_02262026_storage-layer/  (4 files)
+docs/iterations/M2_03_02272026_rest-api/  (3 files)
+docs/iterations/M3_01_03012026_auth-security/  (4 files)
+docs/iterations/M4_01_03012026_alert-evaluator/  (4 files)
+docs/iterations/M4_02_03012026_email-dispatcher/  (4 files)
+docs/iterations/M4_03_03012026_alert-wiring/  (4 files)
+docs/iterations/M5_01_03022026_frontend-scaffold/  (4 files)
+docs/iterations/M5_02_03032026_auth-rbac-ui/  (4 files)
+docs/iterations/M5_03_03032026_live-data/  (4 files)
+docs/iterations/M5_04_03032026_statements-locks-progress/  (4 files)
+docs/iterations/M5_05_03032026_alert-management-ui/  (3 files)
+docs/iterations/M5_06_03042026_stabilization-instance-mgmt/  (4 files)
+docs/iterations/M5_07_03082026_user-management-ui/  (4 files)
+docs/iterations/M6_01_03082026_os-agent/  (4 files)
+docs/iterations/M7_01_03082026_per-database-analysis/  (4 files)
+docs/iterations/M8_01_03082026_p1-features/  (5 files)
+docs/iterations/M8_02_03092026_plan-capture-settings-ml/  (5 files)
+docs/iterations/M8_03_03092026_lister-sessionkill-mlpersist/  (5 files)
+docs/iterations/M8_04_03092026_forecast-horizon/  (4 files)
+docs/iterations/M8_05_03092026_forecast-alerts-chart/  (4 files)
+docs/iterations/M8_06_03092026_ui-catchup/  (5 files)
+docs/iterations/M8_07_03092026_deferred-ui/  (5 files)
+docs/iterations/M8_08_03092026_logical-repl/  (5 files)
+docs/iterations/M8_09_03092026_hotfix/  (2 files)
+docs/iterations/M8_10_03102026_hotfix2/  (2 files)
+docs/iterations/M8_11_03102026_os-metrics-sql/  (6 files)
+docs/iterations/M9_01_03142026_alert-rules-fix/  (4 files)
+docs/iterations/MN_01_03132026_metric-naming/  (5 files)
+docs/iterations/MW_01_03112026_portable-windows/  (6 files)
+docs/iterations/MW_01b_03122026_bugfixes/  (3 files)
+docs/iterations/M_UX_01_03162026_ux-polish/  (3 files)
+docs/iterations/REM_01a_03132026_remediation-engine/  (5 files)
+docs/iterations/REM_01b_03142026_remediation-frontend/  (5 files)
+docs/iterations/REM_01c_03142026_metric-key-fix/  (6 files)
+docs/metric-naming.md
+docs/roadmap.md
+docs/save-points/LATEST.md
+docs/save-points/SAVEPOINT_M0_20260225.md
+docs/save-points/SAVEPOINT_M14_20260326.md
+docs/save-points/SAVEPOINT_M15_01_20260328.md
+docs/save-points/SAVEPOINT_M1_05_20260226.md
+docs/save-points/SAVEPOINT_M1_20260225.md
+docs/save-points/SAVEPOINT_M1_20260226.md
+docs/save-points/SAVEPOINT_M1_20260226b.md
+docs/save-points/SAVEPOINT_M1_20260226c.md
+docs/save-points/SAVEPOINT_M2_20260226.md
+docs/save-points/SAVEPOINT_M2_20260227.md
+docs/save-points/SAVEPOINT_M3_20260301.md
+docs/save-points/SAVEPOINT_M4_20260301.md
+docs/save-points/SAVEPOINT_M5_02_20260303.md
+docs/save-points/SAVEPOINT_M5_06_20260304.md
+docs/save-points/SAVEPOINT_M8_01_20260309.md
+docs/save-points/SAVEPOINT_M8_10_20260310.md
+docs/save-points/SAVEPOINT_M8_20260309.md
+docs/save-points/SAVEPOINT_MH_01_20260929.md
+docs/security/REVIEW-2026-11.md
+docs/security/VETTING.md
+docs/specs/app-attribution.md
+docs/specs/patroni-adapter.md
+docs/specs/tier-adapter.md
+go.mod
+go.sum
+internal/agent/osmetrics.go
+internal/agent/osmetrics_linux.go
+internal/agent/osmetrics_stub.go
+internal/agent/osmetrics_test.go
+internal/agent/scraper.go
+internal/agent/scraper_test.go
+internal/agent/server.go
+internal/alert/adapter.go
+internal/alert/alert.go
+internal/alert/alert_test.go
+internal/alert/dispatcher.go
+internal/alert/dispatcher_test.go
+internal/alert/evaluator.go
+internal/alert/evaluator_forecast_test.go
+internal/alert/evaluator_test.go
+internal/alert/forecast.go
+internal/alert/notifier.go
+internal/alert/notifier/email.go
+internal/alert/notifier/email_test.go
+internal/alert/nullstore.go
+internal/alert/pgstore.go
+internal/alert/pgstore_test.go
+internal/alert/remediation.go
+internal/alert/rules.go
+internal/alert/rules_test.go
+internal/alert/seed.go
+internal/alert/seed_test.go
+internal/alert/store.go
+internal/alert/template.go
+internal/alert/template_test.go
+internal/api/.gitkeep
+internal/api/activity.go
+internal/api/activity_test.go
+internal/api/alerts.go
+internal/api/alerts_test.go
+internal/api/auth.go
+internal/api/auth_test.go
+internal/api/auth_users_test.go
+internal/api/connprovider.go
+internal/api/databases.go
+internal/api/databases_test.go
+internal/api/explain.go
+internal/api/explain_integration_test.go
+internal/api/explain_sideeffects.go
+internal/api/explain_test.go
+internal/api/forecast.go
+internal/api/forecast_maint.go
+internal/api/forecast_maint_test.go
+internal/api/handler_locks.go
+internal/api/handler_locks_test.go
+internal/api/handler_progress.go
+internal/api/handler_progress_test.go
+internal/api/handler_report_html.go
+internal/api/handler_snapshots.go
+internal/api/handler_snapshots_test.go
+internal/api/handler_statements.go
+internal/api/handler_statements_test.go
+internal/api/health.go
+internal/api/health_test.go
+internal/api/helpers_test.go
+internal/api/instances.go
+internal/api/instances_crud.go
+internal/api/instances_test.go
+internal/api/logical_replication.go
+internal/api/metrics.go
+internal/api/metrics_test.go
+internal/api/middleware.go
+internal/api/middleware_test.go
+internal/api/os.go
+internal/api/plan_handlers.go
+internal/api/playbooks.go
+internal/api/playbooks_security_test.go
+internal/api/rca.go
+internal/api/remediation.go
+internal/api/remediation_test.go
+internal/api/replication.go
+internal/api/replication_test.go
+internal/api/response.go
+internal/api/server.go
+internal/api/session_actions.go
+internal/api/settings_handlers.go
+internal/api/static.go
+internal/api/templates/workload_report.html
+internal/auth/.gitkeep
+internal/auth/jwt.go
+internal/auth/jwt_test.go
+internal/auth/middleware.go
+internal/auth/middleware_test.go
+internal/auth/password.go
+internal/auth/password_test.go
+internal/auth/ratelimit.go
+internal/auth/ratelimit_test.go
+internal/auth/rbac.go
+internal/auth/rbac_test.go
+internal/auth/store.go
+internal/auth/store_test.go
+internal/cluster/etcd/fallback.go
+internal/cluster/etcd/fallback_test.go
+internal/cluster/etcd/http.go
+internal/cluster/etcd/http_test.go
+internal/cluster/etcd/noop.go
+internal/cluster/etcd/provider.go
+internal/cluster/etcd/scenarios_test.go
+internal/cluster/etcd/shell.go
+internal/cluster/patroni/fallback.go
+internal/cluster/patroni/fallback_test.go
+internal/cluster/patroni/noop.go
+internal/cluster/patroni/provider.go
+internal/cluster/patroni/provider_test.go
+internal/cluster/patroni/rest.go
+internal/cluster/patroni/rest_scenarios_test.go
+internal/cluster/patroni/rest_test.go
+internal/cluster/patroni/shell.go
+internal/cluster/patroni/shell_test.go
+internal/collector/base.go
+internal/collector/cache.go
+internal/collector/cache_test.go
+internal/collector/checkpoint.go
+internal/collector/checkpoint_test.go
+internal/collector/cluster.go
+internal/collector/collector.go
+internal/collector/connections.go
+internal/collector/connections_test.go
+internal/collector/database.go
+internal/collector/database_sizes.go
+internal/collector/database_sizes_test.go
+internal/collector/extensions.go
+internal/collector/extensions_test.go
+internal/collector/io_stats.go
+internal/collector/io_stats_test.go
+internal/collector/lock_tree.go
+internal/collector/lock_tree_test.go
+internal/collector/long_transactions.go
+internal/collector/long_transactions_test.go
+internal/collector/os.go
+internal/collector/os_sql.go
+internal/collector/os_sql_test.go
+internal/collector/privilege.go
+internal/collector/privilege_integration_test.go
+internal/collector/privilege_test.go
+internal/collector/progress_maintenance.go
+internal/collector/progress_maintenance_test.go
+internal/collector/progress_operations.go
+internal/collector/progress_operations_test.go
+internal/collector/progress_vacuum.go
+internal/collector/progress_vacuum_test.go
+internal/collector/registry.go
+internal/collector/registry_test.go
+internal/collector/replication_lag.go
+internal/collector/replication_lag_test.go
+internal/collector/replication_slots.go
+internal/collector/replication_slots_test.go
+internal/collector/replication_status.go
+internal/collector/replication_status_test.go
+internal/collector/server_info.go
+internal/collector/server_info_test.go
+internal/collector/settings.go
+internal/collector/settings_test.go
+internal/collector/statements_config.go
+internal/collector/statements_config_test.go
+internal/collector/statements_top.go
+internal/collector/statements_top_test.go
+internal/collector/testutil_test.go
+internal/collector/transactions.go
+internal/collector/transactions_test.go
+internal/collector/wait_events.go
+internal/collector/wait_events_test.go
+internal/config/.gitkeep
+internal/config/config.go
+internal/config/config_test.go
+internal/config/load.go
+internal/config/osmetrics_test.go
+internal/config/security.go
+internal/config/security_test.go
+internal/desktop/app.go
+internal/desktop/app_test.go
+internal/desktop/dialog.go
+internal/desktop/dialog.html
+internal/desktop/dialog_bindings.go
+internal/desktop/icon.go
+internal/desktop/icons/pgpulse-tray-critical.png
+internal/desktop/icons/pgpulse-tray-warning.png
+internal/desktop/icons/pgpulse-tray.png
+internal/desktop/icons/pgpulse.ico
+internal/desktop/notifications.go
+internal/desktop/settings.go
+internal/desktop/stub.go
+internal/desktop/tray.go
+internal/desktop/tray_test.go
+internal/forecast/engine.go
+internal/forecast/eta.go
+internal/forecast/eta_test.go
+internal/forecast/evaluator.go
+internal/forecast/evaluator_test.go
+internal/forecast/nullstore.go
+internal/forecast/pgstore.go
+internal/forecast/pgstore_test.go
+internal/forecast/store.go
+internal/forecast/threshold.go
+internal/forecast/threshold_test.go
+internal/forecast/tracker.go
+internal/forecast/tracker_test.go
+internal/forecast/types.go
+internal/metrickey/catalog.go
+internal/metrickey/metrickey.go
+internal/metrickey/metrickey_test.go
+internal/ml/.gitkeep
+internal/ml/baseline.go
+internal/ml/baseline_test.go
+internal/ml/config.go
+internal/ml/detector.go
+internal/ml/detector_alert.go
+internal/ml/detector_alert_test.go
+internal/ml/detector_test.go
+internal/ml/errors.go
+internal/ml/forecast.go
+internal/ml/linear.go
+internal/ml/linear_test.go
+internal/ml/lister.go
+internal/ml/persistence.go
+internal/ml/wma.go
+internal/ml/wma_test.go
+internal/mlerrors/errors.go
+internal/mlerrors/errors_test.go
+internal/orchestrator/db_runner.go
+internal/orchestrator/dbconn.go
+internal/orchestrator/dbconn_integration_test.go
+internal/orchestrator/dbconn_test.go
+internal/orchestrator/group.go
+internal/orchestrator/group_test.go
+internal/orchestrator/logstore.go
+internal/orchestrator/logstore_test.go
+internal/orchestrator/noop.go
+internal/orchestrator/orchestrator.go
+internal/orchestrator/orchestrator_test.go
+internal/orchestrator/runner.go
+internal/orchestrator/runner_osmethod_test.go
+internal/plans/capture.go
+internal/plans/capture_test.go
+internal/plans/retention.go
+internal/plans/store.go
+internal/playbook/executor.go
+internal/playbook/executor_test.go
+internal/playbook/feedback_worker.go
+internal/playbook/interpreter.go
+internal/playbook/interpreter_test.go
+internal/playbook/nullstore.go
+internal/playbook/pgstore.go
+internal/playbook/resolver.go
+internal/playbook/resolver_test.go
+internal/playbook/security_integration_test.go
+internal/playbook/seed.go
+internal/playbook/seed_checkpoint.go
+internal/playbook/seed_connections.go
+internal/playbook/seed_disk.go
+internal/playbook/seed_locks.go
+internal/playbook/seed_longtx.go
+internal/playbook/seed_query.go
+internal/playbook/seed_replication.go
+internal/playbook/seed_vacuum.go
+internal/playbook/seed_wal.go
+internal/playbook/seed_wraparound.go
+internal/playbook/store.go
+internal/playbook/types.go
+internal/playbook/validate.go
+internal/rca/.gitkeep
+internal/rca/anomaly.go
+internal/rca/anomaly_test.go
+internal/rca/chains.go
+internal/rca/chains_test.go
+internal/rca/config.go
+internal/rca/engine.go
+internal/rca/engine_test.go
+internal/rca/graph.go
+internal/rca/graph_test.go
+internal/rca/incident.go
+internal/rca/nullstore.go
+internal/rca/nullstore_test.go
+internal/rca/ontology.go
+internal/rca/pgstore.go
+internal/rca/pgstore_test.go
+internal/rca/settings.go
+internal/rca/settings_adapter.go
+internal/rca/settings_adapter_test.go
+internal/rca/statement_source.go
+internal/rca/statement_source_test.go
+internal/rca/statsource.go
+internal/rca/store.go
+internal/rca/trigger.go
+internal/remediation/adapter.go
+internal/remediation/background.go
+internal/remediation/background_test.go
+internal/remediation/engine.go
+internal/remediation/engine_test.go
+internal/remediation/hooks.go
+internal/remediation/metricsource.go
+internal/remediation/nullstore.go
+internal/remediation/pgstore.go
+internal/remediation/pgstore_test.go
+internal/remediation/rule.go
+internal/remediation/rules_os.go
+internal/remediation/rules_pg.go
+internal/remediation/rules_test.go
+internal/remediation/store.go
+internal/remediation/urgency.go
+internal/settings/diff.go
+internal/settings/diff_test.go
+internal/settings/redact.go
+internal/settings/redact_test.go
+internal/settings/snapshot.go
+internal/settings/store.go
+internal/settings/store_integration_test.go
+internal/statements/capture.go
+internal/statements/capture_test.go
+internal/statements/diff.go
+internal/statements/diff_test.go
+internal/statements/insights.go
+internal/statements/insights_test.go
+internal/statements/nullstore.go
+internal/statements/pgstore.go
+internal/statements/report.go
+internal/statements/report_test.go
+internal/statements/store.go
+internal/statements/types.go
+internal/storage/.gitkeep
+internal/storage/instances.go
+internal/storage/memory.go
+internal/storage/memory_test.go
+internal/storage/migrate.go
+internal/storage/migrate_test.go
+internal/storage/migrations/001_metrics.sql
+internal/storage/migrations/002_timescaledb.sql
+internal/storage/migrations/003_users.sql
+internal/storage/migrations/004_alerts.sql
+internal/storage/migrations/005_expand_roles.sql
+internal/storage/migrations/006_instances.sql
+internal/storage/migrations/007_session_audit_log.sql
+internal/storage/migrations/008_plan_capture.sql
+internal/storage/migrations/009_settings_snapshots.sql
+internal/storage/migrations/010_ml_baseline_snapshots.sql
+internal/storage/migrations/011_forecast_alert_consecutive.sql
+internal/storage/migrations/012_metric_naming_standardization.sql
+internal/storage/migrations/013_remediation.sql
+internal/storage/migrations/014_remediation_status.sql
+internal/storage/migrations/015_pgss_snapshots.sql
+internal/storage/migrations/016_rca_incidents.sql
+internal/storage/migrations/017_recommendation_rca_bridge.sql
+internal/storage/migrations/018_playbooks.sql
+internal/storage/migrations/019_maintenance_forecasting.sql
+internal/storage/migrations/020_playbook_safety.sql
+internal/storage/migrations/021_settings_redaction.sql
+internal/storage/migrations/022_metric_naming_units.sql
+internal/storage/pgstore.go
+internal/storage/pgstore_test.go
+internal/storage/pool.go
+internal/storage/pool_test.go
+internal/storage/queries.go
+internal/storage/retention.go
+internal/storage/retention_integration_test.go
+internal/version/gate.go
+internal/version/gate_test.go
+internal/version/version.go
+internal/version/version_test.go
+migrations/.gitkeep
+pgpulse-desktop.yml
+pgpulse.yml
+scripts/build-release.sh
+scripts/check-doc-links.sh
+scripts/conformance/README.md
+scripts/conformance/harness.go
+scripts/conformance/harness_test.go
+scripts/conformance/initdb/01-conformance.sql
+scripts/conformance/main.go
+scripts/conformance/report.go
+scripts/conformance/run.sh
+web/.env.development
+web/.env.production
+web/.gitignore
+web/.gitkeep
+web/.prettierrc
+web/embed.go
+web/eslint.config.js
+web/index.html
+web/package-lock.json
+web/package.json
+web/postcss.config.js
+web/public/  (1 files)
+web/src/  (4 files)
+web/src/components/  (107 files)
+web/src/hooks/  (28 files)
+web/src/lib/  (10 files)
+web/src/pages/  (23 files)
+web/src/stores/  (5 files)
+web/src/test/  (3 files)
+web/src/types/  (4 files)
+web/tailwind.config.ts
+web/tsconfig.json
+web/tsconfig.node.json
+web/tsconfig.node.tsbuildinfo
+web/tsconfig.tsbuildinfo
+web/vite.config.d.ts
+web/vite.config.js
+web/vite.config.ts
+web/vitest.config.ts
 ```
 
 ### Key Interfaces
 
+Copied from the source at this commit.
+
 ```go
 // internal/collector/collector.go
 
-type InstanceContext struct { IsRecovery bool }
+type InstanceContext struct {
+	// IsRecovery is true when the instance is a standby (replica).
+	// Derived from pg_is_in_recovery() queried once per cycle by the orchestrator.
+	IsRecovery bool
+}
 
 type MetricPoint struct {
-    InstanceID string
-    Metric     string
-    Value      float64
-    Labels     map[string]string
-    Timestamp  time.Time
+	InstanceID string
+	Metric     string
+	Value      float64
+	Labels     map[string]string
+	Timestamp  time.Time
 }
 
 type MetricQuery struct {
-    InstanceID string
-    Metric     string
-    Labels     map[string]string
-    Start      time.Time
-    End        time.Time
-    Limit      int
+	InstanceID string
+	Metric     string            // optional: filter by metric name prefix
+	Labels     map[string]string // optional: filter by label values
+	Start      time.Time         // time range start
+	End        time.Time         // time range end
+	Limit      int               // max results (0 = no limit)
 }
 
 type Collector interface {
-    Name() string
-    Collect(ctx context.Context, conn *pgx.Conn, ic InstanceContext) ([]MetricPoint, error)
-    Interval() time.Duration
+	// Name returns the collector's identifier (e.g., "instance", "replication").
+	Name() string
+	// Collect executes queries and returns metric points.
+	// ic provides per-cycle instance state (e.g., recovery role) without additional queries.
+	Collect(ctx context.Context, conn *pgx.Conn, ic InstanceContext) ([]MetricPoint, error)
+	// Interval returns how often this collector should run.
+	Interval() time.Duration
 }
 
 type MetricStore interface {
-    Write(ctx context.Context, points []MetricPoint) error
-    Query(ctx context.Context, query MetricQuery) ([]MetricPoint, error)
-    Close() error
+	// Write persists a batch of metric points.
+	Write(ctx context.Context, points []MetricPoint) error
+	// Query retrieves metric points matching the query parameters.
+	Query(ctx context.Context, query MetricQuery) ([]MetricPoint, error)
+	// Close releases storage resources.
+	Close() error
 }
 
 type AlertEvaluator interface {
-    Evaluate(ctx context.Context, metric string, value float64, labels map[string]string) error
+	// Evaluate checks a metric value against configured thresholds.
+	Evaluate(ctx context.Context, metric string, value float64, labels map[string]string) error
 }
 
-// M7 — per-database interfaces
 type Queryer interface {
-    Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error)
-    QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
+	Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error)
+	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
 }
 
 type DBCollector interface {
-    Name() string
-    Interval() time.Duration
-    CollectDB(ctx context.Context, q Queryer, dbName string, ic InstanceContext) ([]MetricPoint, error)
+	Name() string
+	Interval() time.Duration
+	CollectDB(ctx context.Context, q Queryer, dbName string, ic InstanceContext) ([]MetricPoint, error)
 }
 ```
 
@@ -480,186 +868,167 @@ var RolePermissions = map[Role][]Permission{
 
 ```go
 // internal/auth/store.go
+
 type UserStore interface {
-    GetByUsername(ctx context.Context, username string) (*User, error)
-    GetByID(ctx context.Context, id int64) (*User, error)
-    Create(ctx context.Context, username, passwordHash, role string) (*User, error)
-    Count(ctx context.Context) (int64, error)
-    CountActiveByRole(ctx context.Context, role string) (int64, error)
-    List(ctx context.Context) ([]*User, error)
-    Update(ctx context.Context, id int64, fields UpdateFields) error
-    UpdatePassword(ctx context.Context, id int64, passwordHash string) error
-    UpdateLastLogin(ctx context.Context, id int64) error
-    Delete(ctx context.Context, id int64) error
+	GetByUsername(ctx context.Context, username string) (*User, error)
+	GetByID(ctx context.Context, id int64) (*User, error)
+	Create(ctx context.Context, username, passwordHash, role string) (*User, error)
+	Count(ctx context.Context) (int64, error)
+	CountActiveByRole(ctx context.Context, role string) (int64, error)
+	List(ctx context.Context) ([]*User, error)
+	Update(ctx context.Context, id int64, fields UpdateFields) error
+	UpdatePassword(ctx context.Context, id int64, passwordHash string) error
+	UpdateLastLogin(ctx context.Context, id int64) error
+	Delete(ctx context.Context, id int64) error
 }
 ```
 
 ```go
 // internal/storage/instances.go
+
 type InstanceStore interface {
-    List(ctx context.Context) ([]InstanceRecord, error)
-    Get(ctx context.Context, id string) (*InstanceRecord, error)
-    Create(ctx context.Context, rec InstanceRecord) (*InstanceRecord, error)
-    Update(ctx context.Context, rec InstanceRecord) (*InstanceRecord, error)
-    Delete(ctx context.Context, id string) error
-    Seed(ctx context.Context, rec InstanceRecord) error
+	List(ctx context.Context) ([]InstanceRecord, error)
+	Get(ctx context.Context, id string) (*InstanceRecord, error)
+	Create(ctx context.Context, rec InstanceRecord) (*InstanceRecord, error)
+	Update(ctx context.Context, rec InstanceRecord) (*InstanceRecord, error)
+	Delete(ctx context.Context, id string) error
+	Seed(ctx context.Context, rec InstanceRecord) error
 }
 ```
 
 ```go
-// internal/playbook/store.go — M14_04
+// internal/playbook/store.go
+
 type PlaybookStore interface {
-    // CRUD
-    Create(ctx context.Context, pb *Playbook) (int64, error)
-    Get(ctx context.Context, id int64) (*Playbook, error)
-    GetBySlug(ctx context.Context, slug string) (*Playbook, error)
-    Update(ctx context.Context, pb *Playbook) error
-    Delete(ctx context.Context, id int64) error
-    List(ctx context.Context, opts PlaybookListOpts) ([]Playbook, int, error)
+	// CRUD
+	Create(ctx context.Context, pb *Playbook) (int64, error)
+	Get(ctx context.Context, id int64) (*Playbook, error)
+	GetBySlug(ctx context.Context, slug string) (*Playbook, error)
+	Update(ctx context.Context, pb *Playbook) error
+	Delete(ctx context.Context, id int64) error
+	List(ctx context.Context, opts PlaybookListOpts) ([]Playbook, int, error)
 
-    // Status lifecycle
-    Promote(ctx context.Context, id int64) error
-    Deprecate(ctx context.Context, id int64) error
+	// Status lifecycle
+	Promote(ctx context.Context, id int64) error
+	Deprecate(ctx context.Context, id int64) error
 
-    // Resolver query
-    FindByTriggerBinding(ctx context.Context, bindingType, bindingValue string) (*Playbook, error)
+	// Resolver query
+	FindByTriggerBinding(ctx context.Context, bindingType, bindingValue string) (*Playbook, error)
 
-    // Runs
-    CreateRun(ctx context.Context, run *Run) (int64, error)
-    GetRun(ctx context.Context, id int64) (*Run, error)
-    UpdateRun(ctx context.Context, run *Run) error
-    ListRuns(ctx context.Context, opts RunListOpts) ([]Run, int, error)
-    ListRunsByInstance(ctx context.Context, instanceID string, opts RunListOpts) ([]Run, int, error)
+	// Runs
+	CreateRun(ctx context.Context, run *Run) (int64, error)
+	GetRun(ctx context.Context, id int64) (*Run, error)
+	UpdateRun(ctx context.Context, run *Run) error
+	ListRuns(ctx context.Context, opts RunListOpts) ([]Run, int, error)
+	ListRunsByInstance(ctx context.Context, instanceID string, opts RunListOpts) ([]Run, int, error)
 
-    // Run steps
-    CreateRunStep(ctx context.Context, step *RunStep) (int64, error)
-    UpdateRunStep(ctx context.Context, step *RunStep) error
-    GetRunSteps(ctx context.Context, runID int64) ([]RunStep, error)
+	// Run steps
+	CreateRunStep(ctx context.Context, step *RunStep) (int64, error)
+	UpdateRunStep(ctx context.Context, step *RunStep) error
+	GetRunSteps(ctx context.Context, runID int64) ([]RunStep, error)
 
-    // Concurrency guard (C5)
-    LockStepForExecution(ctx context.Context, runID int64, stepOrder int) (bool, error)
-    // Retry (C6)
-    ResetStepForRetry(ctx context.Context, runID int64, stepOrder int) error
-    // Approval (C7)
-    RequestStepApproval(ctx context.Context, runID int64, stepOrder int) error
+	// C5: Concurrency guard — atomically lock a step for execution.
+	LockStepForExecution(ctx context.Context, runID int64, stepOrder int) (bool, error)
 
-    // Seed
-    SeedBuiltins(ctx context.Context, playbooks []Playbook) error
+	// C6: Retry failed steps — reset step status to pending.
+	ResetStepForRetry(ctx context.Context, runID int64, stepOrder int) error
 
-    // Feedback
-    UpdateFeedback(ctx context.Context, runID int64, useful, resolved *bool, notes string) error
-    ListCompletedRunsWithoutFeedback(ctx context.Context, since time.Time) ([]Run, error)
+	// C7: Request approval — set step status to pending_approval.
+	RequestStepApproval(ctx context.Context, runID int64, stepOrder int) error
 
-    // Cleanup
-    CleanOldRuns(ctx context.Context, olderThan time.Duration) (int64, error)
-}
-```
+	// Seed
+	SeedBuiltins(ctx context.Context, playbooks []Playbook) error
 
-```go
-// internal/playbook/types.go — key types (M14_04)
-type Playbook struct {
-    ID, Slug, Name, Description, Version, Status, Category string
-    TriggerBindings TriggerBindings // hooks, root_causes, metrics, adviser_rules
-    Steps []Step
-    // ...
-}
+	// Feedback
+	UpdateFeedback(ctx context.Context, runID int64, useful, resolved *bool, notes string) error
+	ListCompletedRunsWithoutFeedback(ctx context.Context, since time.Time) ([]Run, error)
 
-type Step struct {
-    ID, PlaybookID, StepOrder int64
-    Name, Description, SQLTemplate, SafetyTier string
-    TimeoutSeconds int
-    ResultInterpretation InterpretationSpec
-    BranchRules []BranchRule
-    NextStepDefault *int
-    ManualInstructions, EscalationContact string
-}
-
-type Run struct {
-    ID, PlaybookID int64
-    InstanceID, StartedBy, Status string
-    CurrentStepOrder int
-    Steps []RunStep
-    FeedbackUseful, FeedbackResolved *bool
-}
-
-type RunStep struct {
-    ID, RunID int64
-    StepOrder int
-    Status, SQLExecuted, ResultVerdict, ResultMessage, Error string
-    ResultJSON json.RawMessage
-}
-```
-
-```go
-// internal/forecast/store.go — NEW in M15_01
-type ForecastStore interface {
-    WriteOperation(ctx context.Context, op *MaintenanceOperation) error
-    ListOperations(ctx context.Context, filter OperationFilter) ([]MaintenanceOperation, int, error)
-    CleanOldOperations(ctx context.Context, olderThan time.Time) (int64, error)
-    UpsertForecast(ctx context.Context, f *MaintenanceForecast) error
-    UpsertForecasts(ctx context.Context, forecasts []MaintenanceForecast) error
-    ListForecasts(ctx context.Context, filter ForecastFilter) ([]MaintenanceForecast, error)
-    DeleteForecasts(ctx context.Context, instanceID string) error
-    Close() error
-}
-```
-
-```go
-// internal/forecast/types.go — key types (M15_01)
-type TrackedOperation struct {
-    InstanceID, PID, Operation, Database, Table string
-    MissedPolls int
-    Samples []ProgressSample
-}
-
-type OperationETA struct {
-    InstanceID, PID, Operation, Database, Table, Phase string
-    PercentDone, ETASec, RateCurrent, ElapsedSec float64
-    Confidence string  // "high", "medium", "estimating", "stalled"
-    SampleCount int
-}
-
-type MaintenanceForecast struct {
-    InstanceID, Database, Table, Operation, Status, Method string
-    TimeUntilSec, CurrentValue, ThresholdValue, AccumulationRate float64
-    PredictedAt, ConfidenceLower, ConfidenceUpper *time.Time
-}
-
-type MaintenanceForecastConfig struct {
-    Enabled bool
-    ETAWindowSize int           // default 10
-    ETADecayFactor float64      // default 0.85
-    ETAMinSamples int           // default 4
-    EvaluationInterval duration // default 5m
-    MinDataPoints int           // default 3
-    LookbackWindow duration     // default 24h
-    // ... 8 more threshold/retention fields
+	// Cleanup
+	CleanOldRuns(ctx context.Context, olderThan time.Duration) (int64, error)
 }
 ```
 
 ```go
 // internal/rca/store.go
+
 type IncidentStore interface {
-    Create(ctx context.Context, inc *Incident) (int64, error)
-    Get(ctx context.Context, id int64) (*Incident, error)
-    ListByInstance(ctx context.Context, instanceID string, opts ListOpts) ([]Incident, int, error)
-    ListAll(ctx context.Context, opts ListOpts) ([]Incident, int, error)
-    UpdateReview(ctx context.Context, id int64, review ReviewData) error
-    Cleanup(ctx context.Context, olderThan time.Duration) (int64, error)
+	// Create persists a new incident and returns its ID.
+	Create(ctx context.Context, incident *Incident) (int64, error)
+	// Get retrieves an incident by ID with full JSONB deserialization.
+	Get(ctx context.Context, id int64) (*Incident, error)
+	// ListByInstance returns incidents for a specific instance, paginated.
+	// Returns the page of incidents and the total count.
+	ListByInstance(ctx context.Context, instanceID string, limit, offset int) ([]Incident, int, error)
+	// ListAll returns incidents across all instances, paginated.
+	ListAll(ctx context.Context, limit, offset int) ([]Incident, int, error)
+	// UpdateReview updates the review status and comment for an incident.
+	UpdateReview(ctx context.Context, id int64, status, comment string) error
+	// Cleanup deletes incidents older than the given duration. Returns rows deleted.
+	Cleanup(ctx context.Context, olderThan time.Duration) (int64, error)
 }
 ```
 
 ```go
-// internal/version/version.go + gate.go
-type PGVersion struct { Major, Minor, Num int; Full string }
+// internal/forecast/store.go
+
+type ForecastStore interface {
+	// --- Operation history ---
+	WriteOperation(ctx context.Context, op *MaintenanceOperation) error
+	ListOperations(ctx context.Context, filter OperationFilter) ([]MaintenanceOperation, int, error)
+	CleanOldOperations(ctx context.Context, olderThan time.Time) (int64, error)
+
+	// --- Forecasts ---
+	UpsertForecast(ctx context.Context, f *MaintenanceForecast) error
+	UpsertForecasts(ctx context.Context, forecasts []MaintenanceForecast) error
+	ListForecasts(ctx context.Context, filter ForecastFilter) ([]MaintenanceForecast, error)
+	DeleteForecasts(ctx context.Context, instanceID string) error
+
+	// --- Cleanup ---
+	Close() error
+}
+```
+
+```go
+// internal/version/version.go
+
+type PGVersion struct {
+	Major int    // e.g., 16
+	Minor int    // e.g., 4
+	Num   int    // e.g., 160004 (raw server_version_num)
+	Full  string // e.g., "16.4 (Ubuntu 16.4-1.pgdg22.04+1)"
+}
+```
+
+```go
+// internal/version/gate.go
+
+type Gate struct {
+	Name     string
+	Variants []SQLVariant
+}
+```
+
+```go
+// internal/version — functions
 func Detect(ctx context.Context, conn *pgx.Conn) (PGVersion, error)
 func (v PGVersion) AtLeast(major, minor int) bool
-
-type Gate struct { Name string; Variants []SQLVariant }
 func (g Gate) Select(v PGVersion) (string, bool)
 ```
 
+```go
+// internal/config/config.go — OS metrics method (M16)
+const (
+    OSMetricsMethodAgent    = "agent"    // default
+    OSMetricsMethodSQL      = "sql"      // explicit opt-in, pg_read_file() on /proc
+    OSMetricsMethodDisabled = "disabled"
+)
+func (c Config) EffectiveOSMetricsMethod(inst InstanceConfig) string // per-instance > global > "agent"
+func (c Config) ValidateOSMetrics() error                            // unknown value stops the server
+```
+
 ### Dependencies (go.mod)
+
+Direct requirements; indirect ones are in `go.mod`.
 
 ```
 module github.com/ios9000/PGPulse_01
@@ -667,23 +1036,23 @@ module github.com/ios9000/PGPulse_01
 go 1.25
 
 require (
-    github.com/go-chi/chi/v5 v5.2.5
-    github.com/golang-jwt/jwt/v5 v5.2.2
-    github.com/jackc/pgx/v5 v5.8.0
-    github.com/knadh/koanf/parsers/yaml v1.1.0
-    github.com/knadh/koanf/providers/env v1.1.0
-    github.com/knadh/koanf/providers/file v1.2.1
-    github.com/knadh/koanf/v2 v2.3.2
-    github.com/stretchr/testify v1.11.1
-    github.com/testcontainers/testcontainers-go v0.40.0
-    github.com/testcontainers/testcontainers-go/modules/postgres v0.40.0
-    github.com/wailsapp/wails/v3 v3.0.0-alpha.74
-    golang.org/x/crypto v0.47.0
-    gonum.org/v1/gonum v0.17.0
+	github.com/go-chi/chi/v5 v5.2.5
+	github.com/golang-jwt/jwt/v5 v5.2.2
+	github.com/jackc/pgx/v5 v5.8.0
+	github.com/knadh/koanf/parsers/yaml v1.1.0
+	github.com/knadh/koanf/providers/env v1.1.0
+	github.com/knadh/koanf/providers/file v1.2.1
+	github.com/knadh/koanf/v2 v2.3.2
+	github.com/stretchr/testify v1.11.1
+	github.com/testcontainers/testcontainers-go v0.40.0
+	github.com/testcontainers/testcontainers-go/modules/postgres v0.40.0
+	github.com/wailsapp/wails/v3 v3.0.0-alpha.74
+	golang.org/x/crypto v0.47.0
+	gonum.org/v1/gonum v0.17.0
 )
 ```
 
-### SQL Migrations (001-019)
+### SQL Migrations (001-022)
 
 | # | Name | Purpose |
 |---|------|---------|
@@ -706,10 +1075,17 @@ require (
 | 017 | recommendation_rca_bridge | RCA-Adviser bridge (BIGINT[] + urgency_score) |
 | 018 | playbooks | Playbooks, steps, runs, run_steps (4 tables) |
 | 019 | maintenance_forecasting | maintenance_operations + maintenance_forecasts tables (CHECK constraints, UPSERT) |
+| 020 | playbook_safety | Playbook safety: validated safety tiers, step SQL pinned to the run (security fix 3) |
+| 021 | settings_redaction | Redacts secret-bearing settings in stored settings snapshots (security fix 6) |
+| 022 | metric_naming_units | Metric naming units: renames nine keys in stored metrics, alert rules, ML baselines, recommendations, RCA incidents and playbook bindings; moves leftover `pg.os.*` and `pg.cluster.*` rows |
+
+Next free migration number: 023. Migrations are embedded from `internal/storage/migrations/` and run in filename order at startup, before the retention worker.
 
 ---
 
-## 4. LEGACY KNOWLEDGE (PGAM)
+## 4. LEGACY KNOWLEDGE (PGAM) — historical, closed at M16
+
+Kept for the record. The lineage is archived in `docs/archive/pgam/`; nothing further is ported, and this section is not a reference for new work.
 
 ### Query Porting Status
 
@@ -743,6 +1119,7 @@ require (
 4. ReplicationSlotsCollector: additional columns in PG 15+, PG 16+
 5. ClusterProgressCollector: command column name differs in PG 16
 6. StatementsConfigCollector: pg_stat_statements_info in PG 14+
+7. PG 18 joined the conformance set in M16; results and the per-version gate table are in `docs/conformance/` and `docs/collectors.md`
 
 ---
 
@@ -773,73 +1150,78 @@ require (
 | M14_04 | Guided Remediation Playbooks | Done | 2026-03-25 |
 | M15_01 | Maintenance Forecasting (ETA + Need) | Done | 2026-03-28 |
 | MH_01 | Repository Hygiene (public-repo clean-up) | Done | 2026-09-29 |
-| M15_02 | Window Feasibility + Full UI + Integrations | Next | -- |
-| M12_02 | UX + Installer (Wails v3) | Not Started | -- |
-| M9 | Reports & Export | Not Started | -- |
-| M10 | Polish & Release | Not Started | -- |
+| M16 | Cut the anchor | Done | 2026-12-25 |
+| M17 | Cluster model + cross-tier RCA | Next (specs drafted, starting plan proposed) | -- |
+| M18 | Operation forecasting | Outline, confirmed at M17 exit | -- |
+| M19 | Agent loop | Outline, confirmed at M17 exit | -- |
+| M15_02 | Window Feasibility + Full UI + Integrations | Superseded by M18 | -- |
+| M12_02 | UX + Installer (Wails v3) | Frozen; desktop stays at M12_01 | -- |
+| M9 | Reports & Export | Retired; became incident evidence export in M17 | -- |
+| M10 | Polish & Release | Retired; every milestone carries its own exit criteria | -- |
 
-### M14 Sub-Iterations (all complete)
+Sub-iteration tables for M1–M15 are in `docs/roadmap.md` and in `SAVEPOINT_MH_01_20260929.md`.
 
-| Sub | Scope | Date | Status |
-|-----|-------|------|--------|
-| M14_01 | RCA Engine: 20 causal chains (16 Tier A + 4 Tier B), 9-step correlation algorithm, dual anomaly source (ML + threshold), incident timeline, confidence scoring, auto-trigger on CRITICAL, 5 API endpoints, migration 016, MetricStatsProvider | 2026-03-21 | Done |
-| M14_02 | RCA UI: incidents list (fleet + per-instance), incident detail with timeline visualization, causal graph page (ECharts), confidence badges, quality banners, Investigate button on alerts, sidebar navigation | 2026-03-21 | Done |
-| M14_03 | RCA Expansion: threshold hardening (4h+calm), WhileEffective temporal semantics, statement diff integration, Tier B activation (all 20 chains), RCA-Adviser bridge (Upsert, urgency scoring, EvaluateHook), review instrumentation, confidence refinement, JSON tag cleanup, migration 017 | 2026-03-22 | Done |
-| M14_04 | Guided Remediation Playbooks: PlaybookStore (20+ methods), Executor (transaction-scoped C1, injection guard C2), Interpreter (scope "first" C3), Resolver (5-level priority), FeedbackWorker, 10 seed playbooks, 19 API endpoints, 5 frontend pages, 11 components, migration 018, concurrency guard C5, error state machine C6, lightweight approval C7 | 2026-03-25 | Done |
+### What Was Just Completed (M16 — Cut the anchor)
 
-### M15 Sub-Iterations
+M16 removed the PGAM lineage from the project, put the collector and metric foundations in a state M17 can build on, and closed the security and deployment gaps M17 would otherwise inherit. Work ran from 2026-11 to 2026-12-25 as pull requests 1–25.
 
-| Sub | Scope | Date | Status |
-|-----|-------|------|--------|
-| M15_01 | Maintenance Forecasting Foundation: OperationTracker, ETACalculator, NeedEvaluator, PGThresholdQuerier, ForecastEngine, migration 019, 5 API endpoints, 6 frontend components, LinearRegression + WMA, MaintenanceForecastConfig | 2026-03-28 | Done |
-| M15_02 | Window Feasibility, Forecast Dashboard, Adviser/Playbook/Alert integrations | -- | Next |
+| Item | Result |
+|---|---|
+| Archive PGAM docs | `docs/legacy/` and the PGAM material moved to `docs/archive/pgam/` with a README marking it historical; strategy, roadmap, README and CLAUDE.md reframed |
+| Strip lineage comments | "PGAM query #N" and `analiz2.php` references removed from code comments and live docs |
+| Collectors by tier | `docs/collectors.md`: every collector by tier with metric keys and version gates |
+| Security-vetting package | `docs/security/VETTING.md`: threat model, privilege list, SQL audit, dependency review |
+| PG 18 in the conformance set | `scripts/conformance/`, results in `docs/conformance/` (PG 14, 15, 16, 17, 18) |
+| Security review | `docs/security/REVIEW-2026-11.md`, with a 19-item fix list |
+| Security fixes 1–6 | One pull request each (14–19): fail-closed auth; protection of `super_admin` and `roles_admin` accounts; playbook tier validation, permissions and SQL pinning; `/explain` read-only with an allow-list; parsed DSN in place of `substituteDBName`; settings redaction (migrations 020, 021) |
+| `EXPLAIN ANALYZE` side effects | `/explain` with `analyze` refuses a query that reaches a `VOLATILE` function (pull request 23) |
+| Metric naming | Standard in `docs/metric-naming.md`, catalog and rename table in `internal/metrickey`, migration 022, retired names accepted by the API; consumers that read keys nobody stores were repaired (pull request 24) |
+| Metric retention | `storage.retention_days` applied by a worker in `internal/storage/retention.go` (pull request 22) |
+| Forecast and deployment defects | Maintenance ETA tracker receives data; Docker quick start works; demo provisioning writes `auth.initial_admin` (pull request 21) |
+| Agent as default OS path | `os_metrics.method` defaults to `agent`; `sql` is opt-in; one OS path per instance; unknown values rejected (pull request 25) |
 
-### What Was Just Completed (MH_01 — Repository Hygiene)
+Not verified in the repository, carried into M17:
 
-A clean-up of the public repository before it is linked from a CV. No application code changed.
+- The demo provisioning fix has not been run on a fresh VM.
+- The agent OS path has unit tests only; it has not been exercised against a live server with an agent.
+- `docs/conformance/` was last generated on 2026-12-18 at commit `3250e3c`, before the metric naming and OS-path changes.
 
-- **History rewritten** with git-filter-repo. It removed:
-  - committed binaries and tarballs (about 245 MB of blobs; a fresh clone is now about 3 MB);
-  - the personal Claude Code settings files;
-  - the demo-server address and SSH login;
-  - the links to the legacy repository.
+Known gaps left open (from the M16 work, none of them M16 items):
 
-  Every commit SHA changed. Docs that cite older SHAs were left as written.
-
-- **Binaries moved to the GitHub release** `M15_01-demo` (pre-release). The Linux server binary and the demo kit were rebuilt from the tagged commit with `scripts/build-release.sh M15_01-demo` and `-trimpath`.
-
-- **Passwords:** configs and docs use `CHANGE_ME`. The demo scripts read `MONITOR_PASS`, `REPL_PASS` and `ADMIN_PASS` from the environment and stop if one is missing. docker-compose reads `POSTGRES_PASSWORD`. The demo VM is `demo.example.com`, with login `demo`.
-
-- **License:** "Copyright (c) 2026 PGPulse Project. All rights reserved." appears in the README, the Windows installer's license page and version information, and the desktop READMEs.
-
-- **README rewritten** from the code: features, quick start, architecture and how it was built. `README.txt` was merged in, and `docs/README.md` now indexes the docs.
-
-- **Broken references fixed** in CLAUDE.md, the rules, the development strategy, the roadmap and the desktop guides.
-
-- **Validation** passed:
-  - web build, lint and typecheck;
-  - go build and vet;
-  - tests: 19 packages, run without `-race` because the dev machine has no cgo;
-  - golangci-lint;
-  - gitleaks: no findings in the rewritten history.
-
-The M15_01 deliverables are summarised in the M15 table above and in `SAVEPOINT_M15_01_20260328.md`.
+- Playbooks: remediate and dangerous steps always roll back; `/confirm` and `/approve` do nothing; the run wizard does not match the API response shape.
+- The metrics API returns one value per key and drops labels, so per-replica lag and connections by state cannot be shown separately; ML mixes labelled series as well.
+- Three frontend calls have no server route (RCA review path, `/settings/compare`, inline statement plan). They are listed in `docs/CODEBASE_DIGEST.md` section 5.
+- Config keys that are parsed and have no effect are marked in `docs/CODEBASE_DIGEST.md` section 7; three of them are the retention settings below.
+- Security review fixes 14–19 ("Hardening") are not scheduled.
 
 ### What's Next
 
-M15_02 — Window Feasibility + Full UI + Integrations: duration prediction model, maintenance calendar/planner UI, fleet-wide forecast dashboard page, forecast-to-adviser integration (EvaluateHook with source "forecast"), forecast-to-playbook integration, forecast-based alert rules, sidebar navigation, operation history charts.
+M17 — Cluster model + cross-tier RCA. Scope, from `docs/roadmap.md`:
 
-Follow-ups found during MH_01, not done yet:
-- **CI never runs.** `.github/workflows/ci.yml` triggers on `main`, but the branch is `master`. It also pins Go 1.23, runs `go test -race ./...` and has no frontend build step.
-- **Docker quick start is broken.** `deploy/docker` fails as committed: the builder image is Go 1.23 while go.mod needs 1.25, there is no frontend stage, and no config is mounted.
-- **Demo provisioning uses the wrong key.** `deploy/demo/provision.sh` writes `auth.seed_admin`, but the server reads `auth.initial_admin`. The service on a fresh demo VM exits on first start; the workaround is in the release notes.
-- **Maintenance ETA tracker gets no data.** It queries `progress.*` metric keys, but collectors store `pg.progress.*`. The need-forecast label names differ from the collectors' labels too.
+- Cluster entity: `internal/cluster` owns the cluster and its timeline; instances, pools, proxies and HA state hang off it.
+- PgBouncer and HAProxy collectors.
+- Tier-adapter endpoint for external evidence; first adapter is an external Patroni tool.
+- Attribution by `application_name` and trace context.
+- Tier nodes and chains in the causal graph (application, pool, proxy, HA, PostgreSQL, OS).
+- Evidence export for an incident.
+- Cleanup for `settings_snapshot.retention_days`, `rca.retention_days` and `playbooks.run_retention_days`. `PGIncidentStore.Cleanup` and the playbook store's `CleanOldRuns` exist and have no caller.
+- Security fixes 7–13: one audit table with real approval records; rate limiter keyed on the peer address; token versioning and refresh rotation; DSN validation; dependency upgrades with `govulncheck` and `npm audit` in CI; body-size limits and optional TLS; pooled API read connections with an effective statement timeout.
+
+Exit criteria: one cross-tier incident reproduced on the demo kit is traced to a cause outside PostgreSQL and exported; every state-changing API call leaves an audit record.
+
+Specs (drafts dated 2026-11-04, written before M16 finished): `docs/specs/tier-adapter.md`, `docs/specs/app-attribution.md`, `docs/specs/patroni-adapter.md`. They use migration numbers 020–022, which are now taken, and they depend on a cluster-entity spec that has not been written.
+
+A starting plan was proposed on 2026-12-25 and is not yet approved: `docs/iterations/M17_00_12252026_starting-plan/M17_00_plan.md`. It orders the hardening items, lists what the specs need, names five decisions the owner has to make, and notes that the demo kit has no PgBouncer, HAProxy or Patroni yet.
 
 ---
 
 ## 6. DEVELOPMENT ENVIRONMENT
 
-### Developer Workstation
+### How M16 was developed
+
+M16 was done by Claude Code in cloud sessions started from a claude.ai project, one thread per piece of work, each ending in a pull request that the owner reviewed and asked to merge. The cloud container is Linux with Docker, so integration tests and the PG 14–18 conformance harness run there (see `scripts/conformance/README.md`). GitHub Actions runs on every pull request and on `master`: `.github/workflows/ci.yml` (jobs `build` and `web`) and `.github/workflows/conformance.yml`.
+
+### Developer Workstation (as recorded on 2026-09-29, not re-checked)
 
 | Component | Value |
 |---|---|
@@ -855,12 +1237,11 @@ Follow-ups found during MH_01, not done yet:
 
 ### Development Method
 
-- **Two-contour model:** Claude.ai (Brain) + Claude Code (Hands)
-- **Claude Code v2.1.63+:** Bash works on Windows. Agents run go build/test/lint/commit directly.
-- **Agent Teams:** parallel worktree agents for backend + frontend
-- **One chat per iteration** in Claude.ai
-- **Project Knowledge** contains: strategy, PGAM audit, architecture doc
-- **Iteration Handoff** documents bridge between chats
+- Planning and review by the owner; implementation by Claude Code, one pull request per item.
+- Security fixes: one pull request per fix, each with tests for the finding it closes.
+- Iteration documents live in `docs/iterations/<iteration>_<MMDDYYYY>_<name>/`, files prefixed with the iteration ID.
+- At iteration end: regenerate `docs/CODEBASE_DIGEST.md`, update `docs/roadmap.md` and `docs/CHANGELOG.md`; at milestone end, write a save point.
+- The Agent Teams module ownership in `.claude/CLAUDE.md` still applies when several agents work in parallel.
 
 ### Demo Server
 
@@ -871,18 +1252,22 @@ Follow-ups found during MH_01, not done yet:
 | PostgreSQL | 16.13 |
 | Service | systemd `pgpulse` |
 
+The demo kit in `deploy/demo` provisions a single PostgreSQL instance with chaos scripts (connection flood, lock contention, replication lag and others). It has no PgBouncer, HAProxy or Patroni tier.
+
 ### Build Commands
 
 ```bash
 cd web && npm run build && npm run typecheck && npm run lint && cd ..
 go build ./cmd/pgpulse-server && go build ./cmd/pgpulse-agent
 go vet ./cmd/... ./internal/...
-go test -count=1 ./cmd/... ./internal/...
+go test -race -count=1 ./cmd/... ./internal/...
 golangci-lint run ./cmd/... ./internal/...
+scripts/check-doc-links.sh
 ```
 
-NEVER use `go test ./...` -- scans web/node_modules/ and fails.
-CGO_ENABLED=0 blocks -race on Windows MSYS2.
+NEVER use `go test ./...` -- it scans web/node_modules/ and fails.
+`-race` needs cgo; on the Windows workstation run the tests without it.
+`web/dist` is gitignored and embedded with go:embed, so the frontend must be built (or a stub `web/dist` created) before any Go package that imports it compiles.
 
 Release artifacts come from `scripts/build-release.sh <version>` (linux and windows amd64, `-trimpath`). The demo kit comes from `make -f deploy/demo/Makefile.demo demo-package`.
 
@@ -890,11 +1275,10 @@ Release artifacts come from `scripts/build-release.sh <version>` (linux and wind
 
 | Issue | Status | Workaround |
 |---|---|---|
-| Claude Code bash EINVAL on Windows | Fixed in v2.1.63 | No workaround needed |
-| LF/CRLF warnings | Resolved | .gitattributes with `* text=auto eol=lf` |
-| Docker Desktop unavailable | BIOS virtualization disabled | Integration tests CI-only |
-| No C compiler | Open | Tests run without `-race` locally |
+| Docker Desktop unavailable on the workstation | BIOS virtualization disabled | Integration tests run in CI and in cloud sessions |
+| No C compiler on the workstation | Open | Tests run without `-race` locally |
 | History rewritten on 2026-09-29 | Permanent | Delete and re-clone every copy made before that date; never push from an old clone |
+| Upgrade from a pre-M16 build | One-time | The first start runs migrations 020–022 (022 rewrites the `metrics` table and takes longer on a large one) and the retention worker deletes metrics older than `storage.retention_days` (default 30; a negative value keeps everything). Deployments that relied on the old OS metrics default must set `agent_url` or `os_metrics.method: sql`. The example JWT secret and placeholder admin passwords are rejected |
 
 ---
 
@@ -937,6 +1321,11 @@ Release artifacts come from `scripts/build-release.sh <version>` (linux and wind
 | 2026-09-29 | Rewrite history to clean the public repo | Squash into a new repository | Keeps the history and the CV link; git-filter-repo with a fixed replacement list |
 | 2026-09-29 | Binaries as GitHub Release assets | Commit binaries | Small clones; artifacts reproducible from the tag |
 | 2026-09-29 | Demo scripts take passwords from the environment | Built-in demo passwords | No credentials in the repository; each run chooses its own |
+| 2026-12-18 | PGPulse as evidence layer, DBPortal as execution layer | Standalone monitoring product (M15_02, installer, reports, 1.0); PGPulse executing its own playbooks | One product does not both diagnose and act without a human approval step in between |
+| 2026-12-18 | Commit M16 and M17 only | Commit M16–M19 now | M18 and M19 depend on an execution interface that does not exist in this repository yet |
+| 2026-12-24 | Metric naming with a storage migration and a compatibility read path | Rename without migration; keep both names forever | Stored history stays readable; old API clients keep working; one name in new code |
+| 2026-12-24 | A key catalog whose tests scan collectors, consumers and the frontend | Documentation only | The MW_01 and REM_01c bugs were all "reader asks for a key nobody stores" |
+| 2026-12-25 | Agent as the default OS path | Keep `sql` as default | `pg_read_file()` needs grants beyond pg_monitor; a default should not require them |
 
 ### Issues & Resolutions
 
@@ -963,6 +1352,13 @@ Release artifacts come from `scripts/build-release.sh <version>` (linux and wind
 | 2026-09-29 | Local master had diverged from GitHub (two web edits) | Rebased the unpushed local commits onto GitHub's master before the rewrite |
 | 2026-09-29 | Files untracked with `git rm --cached` were deleted from disk by a later branch switch and fast-forward | Restored from history; move a branch with `git fetch . <branch>:master` instead of switching |
 | 2026-09-29 | Committed binaries embedded local build paths | Release builds use `-trimpath` |
+| 2026-11 | Security review found 3 Critical and 6 High findings (auth off by default, example JWT secret accepted, bypassable login rate limiter, `roles_admin` takeover of `super_admin`, author-controlled playbook safety tier, `/explain` running DML, DSN injection, settings snapshots exposing passwords) | Fixes 1–6 merged 2026-12-24, each with tests; the rate limiter (finding 1.3) is fix 8 and waits for M17; details in `docs/security/REVIEW-2026-11.md` and `docs/CHANGELOG.md` |
+| 2026-12-24 | `storage.retention_days` was parsed but never applied; metrics were never deleted | Retention worker in `internal/storage/retention.go` |
+| 2026-12-24 | Maintenance ETA tracker read `progress.*` while collectors store `pg.progress.*` | Fixed, then carried through the naming standard |
+| 2026-12-24 | Built-in alert rules compared 0–100 values with 0.90 and 0.95 and could not fire | Thresholds corrected; migration 022 fixes stored thresholds that were still the shipped value |
+| 2026-12-24 | `EXPLAIN ANALYZE` could call side-effect functions inside a read-only transaction | `/explain` refuses a query that reaches a `VOLATILE` function when `analyze` is set |
+| 2026-12-24 | pgx: `Exec` with no arguments uses the simple protocol and accepts several statements | Use `Query` where user text is in the SQL |
+| 2026-12-24 | Docker quick start and demo provisioning were broken as committed | Fixed; Docker verified end to end, demo provisioning verified against the config loader only |
 
 ### Competitive Intelligence Summary
 
@@ -980,15 +1376,15 @@ Release artifacts come from `scripts/build-release.sh <version>` (linux and wind
 
 1. Open new chat in the PGPulse project
 2. Upload this save point file
-3. Say: "Restoring from save point. Continue from M15_02."
+3. Say: "Restoring from save point. Continue from M17."
 
 ### Option B: New Claude.ai Project from Scratch
 
 1. Create new Claude.ai Project named "PGPulse"
 2. Upload to Project Knowledge:
    - This save point file
-   - PGAM_FEATURE_AUDIT.md
    - PGPulse_Development_Strategy_v2.md
+   - `docs/roadmap.md` and the M17 starting plan
 3. Open new chat, upload this save point
 4. Say: "Restoring PGPulse project from save point. All context is in this file."
 
@@ -997,7 +1393,7 @@ Release artifacts come from `scripts/build-release.sh <version>` (linux and wind
 1. Clone repo: `git clone https://github.com/ios9000/PGPulse_01.git`. The history was rewritten on 2026-09-29, so only use clones made after that date.
 2. Read this save point file -- it contains complete project context
 3. Read `.claude/CLAUDE.md` for module ownership and interfaces
-4. Read `docs/roadmap.md` for current milestone status
+4. Read `docs/roadmap.md` for current milestone status and `docs/iterations/M17_00_12252026_starting-plan/M17_00_plan.md` for the proposed M17 plan
 5. Read `docs/CODEBASE_DIGEST.md` for file inventory, metrics, endpoints
 6. Continue development from the "What's Next" section above
 
@@ -1007,7 +1403,7 @@ If the repo is lost:
 
 1. This save point contains all interfaces and key code snippets
 2. The architecture and decisions are documented in Section 2 and Section 7
-3. PGAM SQL queries are in PGAM_FEATURE_AUDIT.md (Project Knowledge)
+3. The collectors and their SQL are described by tier in `docs/collectors.md`; the metric keys are in `docs/metric-naming.md`
 4. Rebuild from: interfaces -> implement collectors -> add storage -> add API -> add auth -> add alerting -> add ML -> add RCA -> add playbooks -> add forecasting
 5. Migration SQL schemas provide the database structure (Section 3)
 6. The API endpoints are listed in CODEBASE_DIGEST.md Section 4

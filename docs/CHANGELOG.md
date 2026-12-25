@@ -1,6 +1,6 @@
 ## [M16 complete] — 2026-12-25 — Cut the anchor is closed
 
-All M16 items in `docs/roadmap.md` are done; the entries below this one describe them. Not verified in the repository and carried into M17: the demo provisioning fix on a fresh VM, and the agent OS metrics path against a live server. The proposed starting plan for M17 is in `docs/iterations/M17_00_12252026_starting-plan/M17_00_plan.md`.
+All M16 items in `docs/roadmap.md` are done; the entries below this one describe them. Not verified in the repository and carried into M17: the demo provisioning fix on a fresh VM, and the agent OS metrics path against a live server. The proposed starting plan for M17 is in `docs/iterations/M17_00_12252026_starting-plan/M17_00_plan.md`. `docs/CODEBASE_DIGEST.md` is brought up to master `ff0c7ad`, and the M16 save point is `docs/save-points/SAVEPOINT_M16_20261225.md` (also `LATEST.md`).
 
 ---
 
