@@ -30,7 +30,7 @@ func (s *APIServer) handleListPlaybooks(w http.ResponseWriter, r *http.Request) 
 	}
 	playbooks, total, err := s.playbookStore.List(r.Context(), opts)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, "LIST_ERROR", err.Error())
+		s.writeInternalError(w, r, http.StatusInternalServerError, "LIST_ERROR", "failed to list", err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
@@ -52,7 +52,7 @@ func (s *APIServer) handleGetPlaybook(w http.ResponseWriter, r *http.Request) {
 	}
 	pb, err := s.playbookStore.Get(r.Context(), id)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, "GET_ERROR", err.Error())
+		s.writeInternalError(w, r, http.StatusInternalServerError, "GET_ERROR", "failed to load playbook", err)
 		return
 	}
 	if pb == nil {
@@ -70,7 +70,7 @@ func (s *APIServer) handleCreatePlaybook(w http.ResponseWriter, r *http.Request)
 	}
 	var pb playbook.Playbook
 	if err := json.NewDecoder(r.Body).Decode(&pb); err != nil {
-		writeError(w, http.StatusBadRequest, "INVALID_BODY", err.Error())
+		writeError(w, http.StatusBadRequest, "INVALID_BODY", "invalid JSON body")
 		return
 	}
 	if err := playbook.ValidateSteps(pb.Steps); err != nil {
@@ -87,7 +87,7 @@ func (s *APIServer) handleCreatePlaybook(w http.ResponseWriter, r *http.Request)
 	}
 	id, err := s.playbookStore.Create(r.Context(), &pb)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, "CREATE_ERROR", err.Error())
+		s.writeInternalError(w, r, http.StatusInternalServerError, "CREATE_ERROR", "failed to create playbook", err)
 		return
 	}
 	pb.ID = id
@@ -107,7 +107,7 @@ func (s *APIServer) handleUpdatePlaybook(w http.ResponseWriter, r *http.Request)
 	}
 	var pb playbook.Playbook
 	if err := json.NewDecoder(r.Body).Decode(&pb); err != nil {
-		writeError(w, http.StatusBadRequest, "INVALID_BODY", err.Error())
+		writeError(w, http.StatusBadRequest, "INVALID_BODY", "invalid JSON body")
 		return
 	}
 	if err := playbook.ValidateSteps(pb.Steps); err != nil {
@@ -127,7 +127,7 @@ func (s *APIServer) handleUpdatePlaybook(w http.ResponseWriter, r *http.Request)
 		case errors.Is(err, playbook.ErrPlaybookNotFound):
 			writeError(w, http.StatusNotFound, "NOT_FOUND", "playbook not found")
 		default:
-			writeError(w, http.StatusInternalServerError, "UPDATE_ERROR", err.Error())
+			s.writeInternalError(w, r, http.StatusInternalServerError, "UPDATE_ERROR", "failed to update playbook", err)
 		}
 		return
 	}
@@ -148,7 +148,7 @@ func (s *APIServer) handleDeletePlaybook(w http.ResponseWriter, r *http.Request)
 	// Check if builtin.
 	pb, err := s.playbookStore.Get(r.Context(), id)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, "GET_ERROR", err.Error())
+		s.writeInternalError(w, r, http.StatusInternalServerError, "GET_ERROR", "failed to load playbook", err)
 		return
 	}
 	if pb == nil {
@@ -160,7 +160,7 @@ func (s *APIServer) handleDeletePlaybook(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	if err := s.playbookStore.Delete(r.Context(), id); err != nil {
-		writeError(w, http.StatusInternalServerError, "DELETE_ERROR", err.Error())
+		s.writeInternalError(w, r, http.StatusInternalServerError, "DELETE_ERROR", "failed to delete playbook", err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]string{"status": "deleted"})
@@ -178,7 +178,7 @@ func (s *APIServer) handlePromotePlaybook(w http.ResponseWriter, r *http.Request
 		return
 	}
 	if err := s.playbookStore.Promote(r.Context(), id); err != nil {
-		writeError(w, http.StatusInternalServerError, "PROMOTE_ERROR", err.Error())
+		s.writeInternalError(w, r, http.StatusInternalServerError, "PROMOTE_ERROR", "failed to promote playbook", err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]string{"status": "promoted"})
@@ -196,7 +196,7 @@ func (s *APIServer) handleDeprecatePlaybook(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	if err := s.playbookStore.Deprecate(r.Context(), id); err != nil {
-		writeError(w, http.StatusInternalServerError, "DEPRECATE_ERROR", err.Error())
+		s.writeInternalError(w, r, http.StatusInternalServerError, "DEPRECATE_ERROR", "failed to deprecate playbook", err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]string{"status": "deprecated"})
@@ -217,7 +217,7 @@ func (s *APIServer) handleResolvePlaybook(w http.ResponseWriter, r *http.Request
 	}
 	pb, reason, err := s.playbookResolver.Resolve(r.Context(), rc)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, "RESOLVE_ERROR", err.Error())
+		s.writeInternalError(w, r, http.StatusInternalServerError, "RESOLVE_ERROR", "failed to resolve playbook", err)
 		return
 	}
 	resp := map[string]any{"playbook": pb}
@@ -288,7 +288,7 @@ func (s *APIServer) handleStartRun(w http.ResponseWriter, r *http.Request) {
 
 	runID, err := s.playbookStore.CreateRun(r.Context(), run)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, "CREATE_RUN_ERROR", err.Error())
+		s.writeInternalError(w, r, http.StatusInternalServerError, "CREATE_RUN_ERROR", "failed to create run", err)
 		return
 	}
 
@@ -325,7 +325,7 @@ func (s *APIServer) handleGetRun(w http.ResponseWriter, r *http.Request) {
 	}
 	run, err := s.playbookStore.GetRun(r.Context(), runID)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, "GET_RUN_ERROR", err.Error())
+		s.writeInternalError(w, r, http.StatusInternalServerError, "GET_RUN_ERROR", "failed to load run", err)
 		return
 	}
 	if run == nil {
@@ -478,13 +478,15 @@ func (s *APIServer) handleExecuteStep(w http.ResponseWriter, r *http.Request) {
 	// Execute the step.
 	result, err := s.playbookExecutor.ExecuteStep(r.Context(), run.InstanceID, *step)
 	if err != nil {
+		s.logger.WarnContext(r.Context(), "playbook step failed",
+			"run_id", runID, "step_order", stepOrder, "error", err)
 		// C6: Error state machine — mark step failed, don't advance.
 		now := time.Now()
 		rs := &playbook.RunStep{
 			RunID:      runID,
 			StepOrder:  stepOrder,
 			Status:     "failed",
-			Error:      err.Error(),
+			Error:      statementErrorMessage(err, "step failed; see the server log"),
 			SQLExecuted: step.SQLTemplate,
 			ExecutedAt: &now,
 		}
@@ -589,7 +591,7 @@ func (s *APIServer) handleRequestApproval(w http.ResponseWriter, r *http.Request
 	stepOrder, _ := strconv.Atoi(chi.URLParam(r, "stepOrder"))
 
 	if err := s.playbookStore.RequestStepApproval(r.Context(), runID, stepOrder); err != nil {
-		writeError(w, http.StatusInternalServerError, "APPROVAL_ERROR", err.Error())
+		s.writeInternalError(w, r, http.StatusInternalServerError, "APPROVAL_ERROR", "failed to request approval", err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]string{
@@ -608,7 +610,7 @@ func (s *APIServer) handleRetryStep(w http.ResponseWriter, r *http.Request) {
 	stepOrder, _ := strconv.Atoi(chi.URLParam(r, "stepOrder"))
 
 	if err := s.playbookStore.ResetStepForRetry(r.Context(), runID, stepOrder); err != nil {
-		writeError(w, http.StatusInternalServerError, "RETRY_ERROR", err.Error())
+		s.writeInternalError(w, r, http.StatusInternalServerError, "RETRY_ERROR", "failed to reset step", err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]string{"status": "pending"})
@@ -673,12 +675,12 @@ func (s *APIServer) handleSubmitFeedback(w http.ResponseWriter, r *http.Request)
 		Notes    string `json:"notes"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-		writeError(w, http.StatusBadRequest, "INVALID_BODY", err.Error())
+		writeError(w, http.StatusBadRequest, "INVALID_BODY", "invalid JSON body")
 		return
 	}
 
 	if err := s.playbookStore.UpdateFeedback(r.Context(), runID, body.Useful, body.Resolved, body.Notes); err != nil {
-		writeError(w, http.StatusInternalServerError, "FEEDBACK_ERROR", err.Error())
+		s.writeInternalError(w, r, http.StatusInternalServerError, "FEEDBACK_ERROR", "failed to save feedback", err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]string{"status": "feedback_recorded"})
@@ -698,7 +700,7 @@ func (s *APIServer) handleListInstanceRuns(w http.ResponseWriter, r *http.Reques
 	}
 	runs, total, err := s.playbookStore.ListRunsByInstance(r.Context(), instanceID, opts)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, "LIST_ERROR", err.Error())
+		s.writeInternalError(w, r, http.StatusInternalServerError, "LIST_ERROR", "failed to list", err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"runs": runs, "total": total})
@@ -717,7 +719,7 @@ func (s *APIServer) handleListAllRuns(w http.ResponseWriter, r *http.Request) {
 	}
 	runs, total, err := s.playbookStore.ListRuns(r.Context(), opts)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, "LIST_ERROR", err.Error())
+		s.writeInternalError(w, r, http.StatusInternalServerError, "LIST_ERROR", "failed to list", err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"runs": runs, "total": total})

@@ -3,6 +3,7 @@ package config
 import (
 	"strings"
 	"testing"
+	"time"
 )
 
 const testSecret = "kP3vX9sQ2mZ7wL5tR8yB1nC4dF6gH0jA"
@@ -215,5 +216,128 @@ func TestLoad_ShippedExamplesNeedSecrets(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), "auth.jwt_secret is not set") {
 			t.Errorf("Load(%s) error = %v, want the missing jwt_secret error", path, err)
 		}
+	}
+}
+
+func TestLoad_TrustedProxiesAndLoginRateLimit(t *testing.T) {
+	const base = `
+storage:
+  dsn: "postgres://user:pass@localhost/pgpulse"
+instances:
+  - id: "db"
+    dsn: "postgres://user:pass@localhost/postgres"
+`
+	auth := "auth:\n  jwt_secret: \"" + testSecret + "\"\n"
+	tests := []struct {
+		name    string
+		yaml    string
+		wantErr string
+		check   func(t *testing.T, cfg Config)
+	}{
+		{
+			name: "defaults",
+			yaml: base + auth,
+			check: func(t *testing.T, cfg Config) {
+				if len(cfg.Server.TrustedProxies) != 0 {
+					t.Errorf("TrustedProxies = %v, want none by default", cfg.Server.TrustedProxies)
+				}
+				rl := cfg.Auth.LoginRateLimit
+				if rl.PerIP != 10 || rl.PerUsername != 50 || rl.Window != 15*time.Minute {
+					t.Errorf("LoginRateLimit = %+v, want 10 / 50 / 15m", rl)
+				}
+			},
+		},
+		{
+			name: "explicit values",
+			yaml: base + "server:\n  trusted_proxies: [\"127.0.0.1\", \"10.0.0.0/24\", \"fd00::/8\"]\n" +
+				auth + "  login_rate_limit:\n    per_ip: 5\n    per_username: -1\n    window: 1m\n",
+			check: func(t *testing.T, cfg Config) {
+				if len(cfg.Server.TrustedProxies) != 3 {
+					t.Errorf("TrustedProxies = %v, want 3 entries", cfg.Server.TrustedProxies)
+				}
+				rl := cfg.Auth.LoginRateLimit
+				if rl.PerIP != 5 || rl.PerUsername != -1 || rl.Window != time.Minute {
+					t.Errorf("LoginRateLimit = %+v, want 5 / -1 / 1m", rl)
+				}
+			},
+		},
+		{
+			name:    "hostname is not a proxy address",
+			yaml:    base + "server:\n  trusted_proxies: [\"proxy.internal\"]\n" + auth,
+			wantErr: "server.trusted_proxies",
+		},
+		{
+			name:    "bad CIDR",
+			yaml:    base + "server:\n  trusted_proxies: [\"10.0.0.0/40\"]\n" + auth,
+			wantErr: "not a valid CIDR range",
+		},
+		{
+			name:    "trust-everything v4 range refused",
+			yaml:    base + "server:\n  trusted_proxies: [\"0.0.0.0/0\"]\n" + auth,
+			wantErr: "trusts every address",
+		},
+		{
+			name:    "trust-everything v6 range refused",
+			yaml:    base + "server:\n  trusted_proxies: [\"::/0\"]\n" + auth,
+			wantErr: "trusts every address",
+		},
+		{
+			name:    "negative per_ip",
+			yaml:    base + auth + "  login_rate_limit:\n    per_ip: -1\n",
+			wantErr: "auth.login_rate_limit.per_ip",
+		},
+		{
+			name:    "per_username below -1",
+			yaml:    base + auth + "  login_rate_limit:\n    per_username: -2\n",
+			wantErr: "auth.login_rate_limit.per_username",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cfg, err := Load(writeTempYAML(t, tt.yaml))
+			if tt.wantErr != "" {
+				if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
+					t.Fatalf("Load() error = %v, want it to contain %q", err, tt.wantErr)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("Load() error = %v", err)
+			}
+			tt.check(t, cfg)
+		})
+	}
+}
+
+func TestCheckTransport(t *testing.T) {
+	tests := []struct {
+		name          string
+		listen        string
+		tls           bool
+		allowInsecure bool
+		wantErr       bool
+	}{
+		{name: "loopback plain HTTP", listen: "127.0.0.1:8989"},
+		{name: "ipv6 loopback plain HTTP", listen: "[::1]:8989"},
+		{name: "localhost plain HTTP", listen: "localhost:8989"},
+		{name: "all interfaces plain HTTP refused", listen: ":8080", wantErr: true},
+		{name: "0.0.0.0 plain HTTP refused", listen: "0.0.0.0:8080", wantErr: true},
+		{name: "LAN address plain HTTP refused", listen: "192.168.1.10:8080", wantErr: true},
+		{name: "hostname plain HTTP refused", listen: "db-monitor:8080", wantErr: true},
+		{name: "malformed refused", listen: "8080", wantErr: true},
+		{name: "all interfaces with TLS", listen: ":8443", tls: true},
+		{name: "LAN address with TLS", listen: "192.168.1.10:8443", tls: true},
+		{name: "all interfaces with override", listen: ":8080", allowInsecure: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			err := CheckTransport(tt.listen, tt.tls, tt.allowInsecure)
+			if (err != nil) != tt.wantErr {
+				t.Fatalf("CheckTransport() error = %v, wantErr %v", err, tt.wantErr)
+			}
+			if tt.wantErr && tt.listen != "8080" && !strings.Contains(err.Error(), "allow_insecure_http") {
+				t.Errorf("error should name the override, got: %v", err)
+			}
+		})
 	}
 }

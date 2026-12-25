@@ -396,6 +396,9 @@ cat > "${PGPULSE_HOME}/configs/pgpulse.yml" <<YAML
 server:
   port: ${PGPULSE_PORT}
   host: "0.0.0.0"
+  # Demo VM: plain HTTP on all interfaces. Do not use this outside a lab;
+  # set tls_cert and tls_key instead (see configs/pgpulse.example.yml).
+  allow_insecure_http: true
 
 auth:
   enabled: true

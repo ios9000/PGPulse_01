@@ -27,6 +27,7 @@ type Orchestrator struct {
 	evaluator     AlertEvaluator
 	dispatcher    AlertDispatcher
 	instanceStore storage.InstanceStore // nil when no DB store
+	api           apiConnSet            // API-side pools and connection limits
 }
 
 // New creates an Orchestrator. Call Start to begin collection.
@@ -146,6 +147,19 @@ func (o *Orchestrator) reload(ctx context.Context) {
 		}
 	}
 
+	// Drop API pools of instances that are neither desired nor in the config.
+	o.api.prune(func(id string) bool {
+		if _, ok := desired[id]; ok {
+			return true
+		}
+		for _, instCfg := range o.cfg.Instances {
+			if instCfg.ID == id {
+				return true
+			}
+		}
+		return false
+	})
+
 	// Start runners for new instances not yet running.
 	for id, rec := range desired {
 		if _, running := o.runners[id]; running {
@@ -190,48 +204,23 @@ func (o *Orchestrator) reload(ctx context.Context) {
 	}
 }
 
-// ConnFor opens a fresh connection to the monitored instance identified by instanceID.
+// ConnFor opens a dedicated connection to the monitored instance identified by
+// instanceID, for work that must not share a pooled session (playbook steps,
+// EXPLAIN, plan capture). Live dashboard reads use ReadConnFor instead.
+//
+// At most apiDedicatedConns such connections exist per instance; when they
+// stay in use for apiAcquireTimeout the error is a *BusyError.
 // The caller is responsible for closing the returned connection.
 func (o *Orchestrator) ConnFor(ctx context.Context, instanceID string) (*pgx.Conn, error) {
-	o.mu.Lock()
-	r, ok := o.runners[instanceID]
-	o.mu.Unlock()
-
-	if ok {
-		return o.dialInstance(ctx, instanceID, r.cfg.DSN)
+	dsn, err := o.instanceDSN(ctx, instanceID)
+	if err != nil {
+		return nil, err
 	}
-
-	// Also check config for instances that failed to connect at startup.
-	for _, instCfg := range o.cfg.Instances {
-		if instCfg.ID == instanceID {
-			if instCfg.Enabled != nil && !*instCfg.Enabled {
-				return nil, fmt.Errorf("instance %q is disabled", instanceID)
-			}
-			return o.dialInstance(ctx, instanceID, instCfg.DSN)
-		}
-	}
-
-	// Check DB store if available.
-	if o.instanceStore != nil {
-		rec, err := o.instanceStore.Get(ctx, instanceID)
-		if err == nil && rec != nil {
-			if !rec.Enabled {
-				return nil, fmt.Errorf("instance %q is disabled", instanceID)
-			}
-			return o.dialInstance(ctx, instanceID, rec.DSN)
-		}
-	}
-
-	return nil, fmt.Errorf("instance %q not found", instanceID)
-}
-
-// dialInstance opens a new pgx connection to the given DSN.
-func (o *Orchestrator) dialInstance(ctx context.Context, instanceID, dsn string) (*pgx.Conn, error) {
 	connConfig, err := pgx.ParseConfig(dsn)
 	if err != nil {
 		return nil, fmt.Errorf("parse DSN for instance %q: %w", instanceID, err)
 	}
-	return o.dialConfig(ctx, instanceID, connConfig)
+	return o.dialDedicated(ctx, instanceID, dsn, connConfig)
 }
 
 // dialConfig opens a new pgx connection with an already parsed config.
@@ -249,7 +238,8 @@ func (o *Orchestrator) dialConfig(ctx context.Context, instanceID string, connCo
 	return conn, nil
 }
 
-// ConnForDB opens a connection to a specific database on the monitored instance.
+// ConnForDB opens a dedicated connection to a specific database on the
+// monitored instance. It counts against the same per-instance limit as ConnFor.
 // The caller is responsible for closing the returned connection.
 func (o *Orchestrator) ConnForDB(ctx context.Context, instanceID, dbName string) (*pgx.Conn, error) {
 	dsn, err := o.instanceDSN(ctx, instanceID)
@@ -260,7 +250,7 @@ func (o *Orchestrator) ConnForDB(ctx context.Context, instanceID, dbName string)
 	if err != nil {
 		return nil, fmt.Errorf("instance %q: %w", instanceID, err)
 	}
-	return o.dialConfig(ctx, instanceID, connConfig)
+	return o.dialDedicated(ctx, instanceID, dsn, connConfig)
 }
 
 // instanceDSN resolves the DSN for the given instance from runners, config, or DB store.
@@ -306,5 +296,6 @@ func (o *Orchestrator) Stop() {
 		r.close()
 	}
 	o.mu.Unlock()
+	o.api.closeAll()
 	o.logger.Info("orchestrator stopped")
 }

@@ -54,12 +54,12 @@ if configured, Patroni/etcd cluster membership (`internal/cluster/patroni/provid
 
 | Destination | When | Source | Authentication / TLS |
 |---|---|---|---|
-| Each monitored PostgreSQL (`instances[].dsn`) | always; one pool per instance (`application_name=pgpulse_collector`, `max_conns` default 5), per-database pools of 2, a pg_stat_statements pool of 2, plus a fresh connection per API / playbook action (`application_name=pgpulse_api`) | `internal/orchestrator/runner.go:36-46`, `internal/orchestrator/orchestrator.go:195-245`, `internal/orchestrator/db_runner.go:247`, `main.go:765-820`, `internal/config/load.go:203-204` | Whatever the DSN specifies. pgx's default `sslmode=prefer` does not verify certificates. `--target-host` hard-codes `sslmode=disable` (`main.go:715`). |
+| Each monitored PostgreSQL (`instances[].dsn`) | always; one pool per instance (`application_name=pgpulse_collector`, `max_conns` default 5), per-database pools of 2, a pg_stat_statements pool of 2, plus, for the API (`application_name=pgpulse_api`), a read pool of at most 3 with `statement_timeout=5s` and at most 2 dedicated connections for playbook steps, EXPLAIN, plan capture and per-database reads | `internal/orchestrator/runner.go:36-46`, `internal/orchestrator/apiconn.go`, `internal/orchestrator/db_runner.go:247`, `main.go:765-820`, `internal/config/load.go:203-204` | Whatever the DSN specifies. pgx's default `sslmode=prefer` does not verify certificates. `--target-host` hard-codes `sslmode=disable` (`main.go:715`). |
 | PGPulse storage PostgreSQL (`storage.dsn`) | when configured | `internal/storage/pool.go:19-28` | Per DSN. |
 | `pgpulse-agent` (`instances[].agent_url`) | when `agent_url` is set | `internal/agent/scraper.go:22-70`, `internal/collector/os.go:44`, `internal/api/os.go:30`, `:66` | Plain HTTP GET, no auth header, 10 s timeout. |
 | Patroni REST (`patroni_url`), etcd HTTP (`etcd_endpoints`) | when configured | `internal/cluster/patroni/rest.go:23-162`, `internal/cluster/etcd/http.go:23-129` | No auth, no client certificates. |
 | SMTP (`alerting.email`) | when alerting with the `email` channel is enabled | `internal/alert/notifier/email.go:60-100` | Opportunistic STARTTLS — skipped if the server does not offer it (`:74`); `tls_skip_verify` option (`:77`); PLAIN auth (`:86`). |
-| Any PostgreSQL DSN supplied in a request body | `POST /api/v1/instances/{id}/test` | `internal/api/instances_crud.go:308-360` | Connects to the caller-supplied host/port and returns the driver error text — usable for internal port probing. |
+| Any PostgreSQL DSN supplied in a request body | `POST /api/v1/instances/{id}/test` | `internal/api/instances_crud.go` (`handleTestConnection`), `internal/api/dsn_validate.go` | Connects to the caller-supplied TCP host/port. The DSN is rebuilt from an allow-list (host, port, user, password, dbname, sslmode); Unix sockets and file-reading parameters are refused; the answer is a category (`ok`, `unreachable`, `auth_failed`, `tls_failed`, `failed`), not the driver error. The category still tells a caller with `instance_mgmt` whether a port is open. |
 
 No webhook, Slack, Telegram, PagerDuty, telemetry or update-check client exists: `internal/alert/notifier/` contains
 only `email.go`, and the only HTTP clients are the agent, Patroni and etcd clients listed above.
@@ -78,6 +78,11 @@ links to postgresql.org and similar sites, which are rendered as links only and 
 
 ### 1.4 TLS posture
 
+- *(Addressed by security fix 12, December 2026: `server.tls_cert` and `server.tls_key` turn on an HTTPS listener
+  (TLS 1.2 or newer, HSTS). Without them the server refuses a non-loopback address unless
+  `server.allow_insecure_http` or `--insecure-http` is set. Request bodies are limited to 1 MiB, the CSV import to
+  8 MiB and 1000 rows, and `ReadHeaderTimeout`, `IdleTimeout` and `MaxHeaderBytes` are set explicitly. The agent
+  listener is unchanged.)*
 - **The server has no HTTPS listener.** It calls `httpServer.ListenAndServe()` (`main.go:644`); there is no
   `ListenAndServeTLS`, certificate setting or `tls.Config` for the listener. TLS must be terminated by a reverse proxy.
 - **The agent has no HTTPS listener** (`internal/agent/server.go:60`).
@@ -188,8 +193,13 @@ below means all four roles. The role is read from the token on each request and 
 database, so a deactivated or demoted user keeps access until the access token expires (default 24 h,
 `internal/config/load.go:279-280`).
 
-Login is rate-limited to 10 failures per 15 minutes per client IP, on `POST /auth/login` only
-(`server.go:86-89`, `:191-194`; `internal/auth/ratelimit.go:28-79`).
+Login is rate-limited on `POST /auth/login` only, by two counters over a 15-minute sliding window
+(`auth.login_rate_limit`): 10 failures per client address (per /64 for IPv6) and 50 failures per username from all
+addresses together (`internal/api/server.go`, `rateLimitMiddleware`; `internal/api/auth.go`, `handleLogin`;
+`internal/auth/ratelimit.go`). The client address is the TCP peer. `X-Forwarded-For` and `X-Real-IP` are read only
+when the peer is listed in `server.trusted_proxies`, which is empty by default (`internal/auth/clientip.go`). The
+counters live in memory, are swept of expired keys at least once a minute while in use, and track at most 20,000
+keys each; past that, new keys share one counter. They are lost on restart and are not shared between servers.
 
 ### 4.2 Auth-disabled mode
 
@@ -492,13 +502,14 @@ or `disabled`, and grant only `pg_monitor`.
 
 ### 8.1 Go (`go.mod`)
 
-Go 1.25 (`go.mod:3`). 13 direct requirements (`go.mod:5-19`), 96 indirect.
+Go 1.26 (`go.mod:3`), with the build toolchain pinned to go1.26.12 (`go.mod:5`). 13 direct requirements
+(`go.mod:7-21`), 96 indirect.
 
 | Module | Version | Used in |
 |---|---|---|
 | github.com/go-chi/chi/v5 | v5.2.5 | HTTP router (server) |
 | github.com/golang-jwt/jwt/v5 | v5.2.2 | JWT (server) |
-| github.com/jackc/pgx/v5 | v5.8.0 | PostgreSQL driver |
+| github.com/jackc/pgx/v5 | v5.13.0 | PostgreSQL driver |
 | github.com/knadh/koanf/v2 | v2.3.2 | config |
 | github.com/knadh/koanf/parsers/yaml | v1.1.0 | config |
 | github.com/knadh/koanf/providers/env | v1.1.0 | config |
@@ -520,12 +531,20 @@ reflectwalk, fsnotify, go.yaml.in/yaml/v3, x/crypto, x/sync, x/sys, x/text, gonu
 9 dependencies (@tanstack/react-query, @tanstack/react-query-devtools, echarts, echarts-for-react, lucide-react,
 react, react-dom, react-router-dom, zustand) and 17 devDependencies (build/lint tooling: vite, typescript, eslint,
 tailwindcss, postcss, autoprefixer, prettier, madge and type packages). `web/package-lock.json` is committed and
-resolves 410 packages, 23 of them non-dev. Versions in `package.json` are caret/tilde ranges; reproducible builds rely
+resolves 493 packages, 24 of them non-dev. Versions in `package.json` are caret/tilde ranges; reproducible builds rely
 on `npm ci` with the lockfile. The built `web/dist` is embedded into the Go binary (`web/embed.go:8`;
 `internal/api/static.go:14`), so Node.js and `node_modules` are build-time only. The React Query devtools are rendered
 in production builds (`web/src/main.tsx:4`, `:29`).
 
-### 8.3 Build and deploy artefacts
+### 8.3 Vulnerability scanning
+
+CI (`.github/workflows/ci.yml`) runs `govulncheck ./cmd/... ./internal/...` and, in `web/`, `npm audit --omit=dev` on
+every push and pull request to `master` and once a week. `govulncheck` fails the build on a vulnerability that PGPulse
+code can reach; `npm audit --omit=dev` fails it on any advisory against a package shipped in the UI. Both were clean
+on 2026-12-25. Not covered: frontend build and test tooling (`devDependencies`), where `npm audit` still reports five
+advisories in `vitest` and `jsdom` that need major upgrades, and the desktop build (`-tags desktop`).
+
+### 8.4 Build and deploy artefacts
 
 - `deploy/docker/Dockerfile`: builder `golang:1.23-alpine` (older than `go.mod`'s 1.25), does not build `web/dist`,
   runtime image has no `USER` line, so the process runs as root (`deploy/docker/Dockerfile:2`, `:14-22`).
@@ -567,7 +586,8 @@ document.
    listens on loopback only. See 4.2.)* **Auth off by default; auth-off means implicit `super_admin` for every caller**, on all interfaces, including
    session terminate and EXPLAIN ANALYZE (`internal/config/config.go:95`; `internal/auth/middleware.go:33-46`;
    `server.go:377-525`). Live mode cannot enable auth (`internal/config/load.go:273-275`).
-2. **No TLS on the server or agent listeners** (`main.go:644`; `internal/agent/server.go:60`).
+2. *(Server addressed by security fix 12, December 2026: optional TLS, and plain HTTP refused on a non-loopback
+   address without an explicit opt-in. See 1.4. The agent listener still has no TLS.)* **No TLS on the server or agent listeners** (`main.go:644`; `internal/agent/server.go:60`).
 3. *(Addressed in M16, December 2026: the default is now `agent`; `sql` must be set explicitly. See section 7.)* **Default `os_metrics_method: sql` needs file-read grants equivalent to reading the PostgreSQL data directory and
    key material** (section 7). The default is unchanged pending an owner decision; a startup warning is logged.
 4. **`app_admin` can get arbitrary single-statement SQL executed on monitored servers** through playbooks; unknown
@@ -581,19 +601,21 @@ document.
 10. **Plaintext DSNs (with passwords) in the `instances` table** (`internal/storage/migrations/006_instances.sql:4`).
 11. **Session audit table never written; no audit for EXPLAIN, instance CRUD or user management; access log omits
     client IP and user** (section 9).
-12. **Login rate limit trusts `X-Forwarded-For` / `X-Real-IP` from any client**, so it can be bypassed by header
+12. *(Header spoofing addressed by security fix 8, December 2026: the limit is keyed on the TCP peer unless the peer
+    is in `server.trusted_proxies`, and there is a per-username limit. See 4.1. `/auth/refresh` is still not
+    rate-limited.)* **Login rate limit trusts `X-Forwarded-For` / `X-Real-IP` from any client**, so it can be bypassed by header
     spoofing (`internal/auth/ratelimit.go:83-98`); `/auth/refresh` is not rate-limited.
 13. **Refresh endpoint does not check the token type**, and `refresh_secret` defaults to `jwt_secret`, so an access
     token is accepted as a refresh token (`internal/auth/jwt.go:125-141`; `main.go:465-467`).
 14. **Tokens are not revocable**; role changes and deactivation take effect only at token expiry
     (`internal/auth/middleware.go:70-82`).
-15. **`POST /instances/{id}/test` connects to arbitrary hosts** from the request body (`internal/api/instances_crud.go:308-360`).
+15. **`POST /instances/{id}/test` connects to caller-chosen TCP hosts** from the request body (`internal/api/instances_crud.go`). Since security fix 10 the DSN is validated and only an outcome category is returned, but there is no allow-list of networks, so the endpoint still shows whether a port is reachable.
 16. **Retention not enforced** for `metrics`, `rca_incidents`, `playbook_runs`, `settings_snapshots`, and by default
     `query_plans` (section 5.3).
 17. **Statement text is persisted** in `pgss_snapshot_entries` and `query_plans` (section 5.2).
 18. **Environment overrides cannot set keys containing `_`** (e.g. `auth.jwt_secret`), which pushes secrets into the
     YAML file; `${VAR}` is not expanded (`internal/config/load.go:42-45`).
-19. **Read handlers' `SET LOCAL statement_timeout` is issued outside a transaction**, so it has no effect and those
+19. *(Addressed by security fix 13, December 2026: these reads use pooled connections whose `statement_timeout` is 5 s as a startup parameter.)* **Read handlers' `SET LOCAL statement_timeout` is issued outside a transaction**, so it has no effect and those
     live reads run without a statement timeout (`internal/api/activity.go:69`, `:162`;
     `internal/api/handler_statements.go:112`; `internal/api/handler_locks.go:81`; `internal/api/replication.go:81`).
 20. **Default `max_conns` is 5** per instance plus uncapped per-request API connections, above the project rule of

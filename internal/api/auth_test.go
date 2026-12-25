@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -378,3 +379,190 @@ func TestHandleMe_ValidToken(t *testing.T) {
 
 // Compile-time check that mockUserStore satisfies auth.UserStore.
 var _ auth.UserStore = (*mockUserStore)(nil)
+
+// --- Login rate limiting (security review finding 1.3) ---
+
+// loginFrom posts a login from the given peer address with optional headers.
+func loginFrom(handler http.Handler, remoteAddr, username, password string, headers map[string]string) *httptest.ResponseRecorder {
+	b, _ := json.Marshal(map[string]string{"username": username, "password": password})
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/auth/login", bytes.NewReader(b))
+	req.Header.Set("Content-Type", "application/json")
+	req.RemoteAddr = remoteAddr
+	for k, v := range headers {
+		req.Header.Set(k, v)
+	}
+	rr := httptest.NewRecorder()
+	handler.ServeHTTP(rr, req)
+	return rr
+}
+
+func newRateLimitTestServer(t *testing.T, mutate func(*config.Config)) http.Handler {
+	t.Helper()
+	user := &auth.User{ID: 1, Username: "admin", PasswordHash: hashedPassword(t),
+		Role: string(auth.RoleSuperAdmin), Active: true}
+	cfg := config.Config{
+		Auth:      config.AuthConfig{Enabled: true, JWTSecret: "test-secret-at-least-32-characters!"},
+		Instances: []config.InstanceConfig{{ID: "x", DSN: "postgres://x"}},
+	}
+	if mutate != nil {
+		mutate(&cfg)
+	}
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	srv := New(cfg, nil, nil, testJWTSvc(), newMockUserStore(user), logger,
+		nil, nil, nil, nil, nil, false, 0, auth.AuthEnabled)
+	return srv.Routes()
+}
+
+// The reproduction from the review: a new X-Forwarded-For on every request
+// used to give every guess a fresh counter.
+func TestLoginRateLimit_SpoofedForwardedForDoesNotBypass(t *testing.T) {
+	h := newRateLimitTestServer(t, nil)
+
+	codes := map[int]int{}
+	for i := 0; i < 30; i++ {
+		rr := loginFrom(h, "203.0.113.7:50000", "admin", fmt.Sprintf("guess%d", i), map[string]string{
+			"X-Forwarded-For": fmt.Sprintf("10.0.%d.%d", i/256, i%256),
+			"X-Real-IP":       fmt.Sprintf("10.1.%d.%d", i/256, i%256),
+		})
+		codes[rr.Code]++
+	}
+	if codes[http.StatusUnauthorized] != 10 || codes[http.StatusTooManyRequests] != 20 {
+		t.Errorf("got %v, want 10 x 401 then 20 x 429", codes)
+	}
+
+	// Even the right password is refused while the address is limited.
+	rr := loginFrom(h, "203.0.113.7:50001", "admin", "password", nil)
+	if rr.Code != http.StatusTooManyRequests {
+		t.Errorf("status = %d, want 429 while limited", rr.Code)
+	}
+	if rr.Header().Get("Retry-After") == "" {
+		t.Error("Retry-After header missing on 429")
+	}
+
+	// Another address is not affected.
+	rr = loginFrom(h, "203.0.113.8:50000", "admin", "password", nil)
+	if rr.Code != http.StatusOK {
+		t.Errorf("status = %d from another address, want 200", rr.Code)
+	}
+}
+
+func TestLoginRateLimit_TrustedProxy(t *testing.T) {
+	h := newRateLimitTestServer(t, func(c *config.Config) {
+		c.Server.TrustedProxies = []string{"10.0.0.2"}
+	})
+	proxy := "10.0.0.2:40000"
+
+	// Client A, behind the proxy, uses up its limit. Entries it puts in front
+	// of the proxy's own entry do not help it.
+	for i := 0; i < 10; i++ {
+		rr := loginFrom(h, proxy, "admin", "wrong", map[string]string{
+			"X-Forwarded-For": fmt.Sprintf("1.2.3.%d, 198.51.100.1", i),
+		})
+		if rr.Code != http.StatusUnauthorized {
+			t.Fatalf("attempt %d: status = %d, want 401", i, rr.Code)
+		}
+	}
+	rr := loginFrom(h, proxy, "admin", "wrong", map[string]string{"X-Forwarded-For": "9.9.9.9, 198.51.100.1"})
+	if rr.Code != http.StatusTooManyRequests {
+		t.Errorf("client A: status = %d, want 429", rr.Code)
+	}
+
+	// Client B behind the same proxy has its own counter.
+	rr = loginFrom(h, proxy, "admin", "password", map[string]string{"X-Forwarded-For": "198.51.100.2"})
+	if rr.Code != http.StatusOK {
+		t.Errorf("client B: status = %d, want 200", rr.Code)
+	}
+
+	// A direct client that is not the proxy cannot borrow client B's identity
+	// or escape by naming another address.
+	for i := 0; i < 10; i++ {
+		loginFrom(h, "203.0.113.7:50000", "admin", "wrong", map[string]string{
+			"X-Forwarded-For": fmt.Sprintf("172.16.0.%d", i),
+		})
+	}
+	rr = loginFrom(h, "203.0.113.7:50000", "admin", "password", map[string]string{"X-Forwarded-For": "198.51.100.2"})
+	if rr.Code != http.StatusTooManyRequests {
+		t.Errorf("direct client: status = %d, want 429", rr.Code)
+	}
+}
+
+func TestLoginRateLimit_PerUsername(t *testing.T) {
+	h := newRateLimitTestServer(t, func(c *config.Config) {
+		c.Auth.LoginRateLimit.PerUsername = 5
+	})
+
+	// Five failures for one username, each from a different address.
+	for i := 0; i < 5; i++ {
+		rr := loginFrom(h, fmt.Sprintf("203.0.113.%d:50000", i+1), "admin", "wrong", nil)
+		if rr.Code != http.StatusUnauthorized {
+			t.Fatalf("attempt %d: status = %d, want 401", i, rr.Code)
+		}
+	}
+	// A sixth address is refused for that username, even with the right password.
+	rr := loginFrom(h, "203.0.113.100:50000", "admin", "password", nil)
+	if rr.Code != http.StatusTooManyRequests {
+		t.Errorf("status = %d, want 429 for a limited username", rr.Code)
+	}
+	if rr.Header().Get("Retry-After") == "" {
+		t.Error("Retry-After header missing on 429")
+	}
+	// Another username from the same address is not affected (401: it does not exist).
+	rr = loginFrom(h, "203.0.113.100:50000", "someone-else", "password", nil)
+	if rr.Code != http.StatusUnauthorized {
+		t.Errorf("status = %d for another username, want 401", rr.Code)
+	}
+}
+
+func TestLoginRateLimit_UnknownUsernameIsLimitedToo(t *testing.T) {
+	h := newRateLimitTestServer(t, func(c *config.Config) {
+		c.Auth.LoginRateLimit.PerUsername = 3
+	})
+	for i := 0; i < 3; i++ {
+		loginFrom(h, fmt.Sprintf("203.0.113.%d:50000", i+1), "ghost", "wrong", nil)
+	}
+	rr := loginFrom(h, "203.0.113.50:50000", "ghost", "wrong", nil)
+	if rr.Code != http.StatusTooManyRequests {
+		t.Errorf("status = %d, want 429: an unknown username must be limited like a real one", rr.Code)
+	}
+}
+
+func TestLoginRateLimit_SuccessClearsUsernameCounter(t *testing.T) {
+	h := newRateLimitTestServer(t, func(c *config.Config) {
+		c.Auth.LoginRateLimit.PerUsername = 3
+	})
+	for round := 0; round < 3; round++ {
+		for i := 0; i < 2; i++ {
+			loginFrom(h, fmt.Sprintf("203.0.113.%d:50000", round*10+i+1), "admin", "wrong", nil)
+		}
+		rr := loginFrom(h, "198.51.100.1:50000", "admin", "password", nil)
+		if rr.Code != http.StatusOK {
+			t.Fatalf("round %d: status = %d, want 200", round, rr.Code)
+		}
+	}
+}
+
+func TestLoginRateLimit_PerUsernameOff(t *testing.T) {
+	h := newRateLimitTestServer(t, func(c *config.Config) {
+		c.Auth.LoginRateLimit.PerUsername = -1
+	})
+	for i := 0; i < 60; i++ {
+		rr := loginFrom(h, fmt.Sprintf("203.0.113.%d:50000", i+1), "admin", "wrong", nil)
+		if rr.Code != http.StatusUnauthorized {
+			t.Fatalf("attempt %d: status = %d, want 401 with the per-username limit off", i, rr.Code)
+		}
+	}
+}
+
+func TestLoginRateLimit_DefaultPerUsernameIsFifty(t *testing.T) {
+	h := newRateLimitTestServer(t, nil)
+	for i := 0; i < 50; i++ {
+		rr := loginFrom(h, fmt.Sprintf("203.0.113.%d:50000", i+1), "admin", "wrong", nil)
+		if rr.Code != http.StatusUnauthorized {
+			t.Fatalf("attempt %d: status = %d, want 401", i, rr.Code)
+		}
+	}
+	rr := loginFrom(h, "198.51.100.1:50000", "admin", "wrong", nil)
+	if rr.Code != http.StatusTooManyRequests {
+		t.Errorf("status = %d after 50 failures, want 429", rr.Code)
+	}
+}

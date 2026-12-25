@@ -56,23 +56,13 @@ func (s *APIServer) handleWaitEvents(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	conn, err := s.connProvider.ConnFor(r.Context(), instanceID)
-	if err != nil {
-		s.logger.ErrorContext(r.Context(), "failed to get connection for wait events",
-			"instance_id", instanceID, "error", err)
-		writeError(w, http.StatusBadGateway, "connection_error",
-			"failed to connect to instance")
+	// Pooled connection; its statement_timeout is 5 s.
+	pc, ok := s.acquireReadConn(w, r, instanceID, "wait events")
+	if !ok {
 		return
 	}
-	defer func() { _ = conn.Close(r.Context()) }()
-
-	if _, err := conn.Exec(r.Context(), "SET LOCAL statement_timeout = '5s'"); err != nil {
-		s.logger.ErrorContext(r.Context(), "failed to set statement_timeout",
-			"instance_id", instanceID, "error", err)
-		writeError(w, http.StatusInternalServerError, "internal_error",
-			"failed to configure connection")
-		return
-	}
+	defer pc.Release()
+	conn := pc.Conn()
 
 	// Get total backends.
 	var totalBackends int
@@ -149,23 +139,13 @@ func (s *APIServer) handleLongTransactions(w http.ResponseWriter, r *http.Reques
 		thresholdSeconds = v
 	}
 
-	conn, err := s.connProvider.ConnFor(r.Context(), instanceID)
-	if err != nil {
-		s.logger.ErrorContext(r.Context(), "failed to get connection for long transactions",
-			"instance_id", instanceID, "error", err)
-		writeError(w, http.StatusBadGateway, "connection_error",
-			"failed to connect to instance")
+	// Pooled connection; its statement_timeout is 5 s.
+	pc, ok := s.acquireReadConn(w, r, instanceID, "long transactions")
+	if !ok {
 		return
 	}
-	defer func() { _ = conn.Close(r.Context()) }()
-
-	if _, err := conn.Exec(r.Context(), "SET LOCAL statement_timeout = '5s'"); err != nil {
-		s.logger.ErrorContext(r.Context(), "failed to set statement_timeout",
-			"instance_id", instanceID, "error", err)
-		writeError(w, http.StatusInternalServerError, "internal_error",
-			"failed to configure connection")
-		return
-	}
+	defer pc.Release()
+	conn := pc.Conn()
 
 	rows, err := conn.Query(r.Context(), `SELECT pid, usename, datname, COALESCE(application_name, '') AS application_name, state, wait_event IS NOT NULL AS waiting,
        EXTRACT(EPOCH FROM (now() - xact_start)) AS duration_seconds,

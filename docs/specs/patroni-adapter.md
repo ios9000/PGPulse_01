@@ -1,9 +1,26 @@
 # Spec — Patroni Adapter: Contract for an External Patroni Monitor
 
-**Milestone:** M17 — Cluster as the first-class entity
+**Milestone:** M17 — Cluster model + cross-tier RCA
 **Status:** Draft for review
-**Date:** 2026-11-04
-**Depends on:** `docs/specs/tier-adapter.md` (envelope, tokens, `ext_events`, RCA evidence source)
+**Date:** 2026-11-04, revised 2026-12-25
+**Depends on:** `docs/specs/cluster-entity.md` (cluster id, Patroni scope, member map, collected events), `docs/specs/tier-adapter.md` (envelope, tokens, `ext_events`, RCA evidence source)
+**Build iterations:** C3 (collector fixes) and C5 (contract) in `docs/iterations/M17_00_12252026_starting-plan/M17_00_plan.md`
+
+---
+
+## Revision of 2026-12-25
+
+The draft of 2026-11-04 predates M16. This revision applies one decision locked
+on 2026-12-25 and brings the text up to `master` at `ff0c7ad`.
+
+| Change | Where |
+|---|---|
+| **Decided:** the built-in Patroni collector defects are fixed first, as their own piece of work (C3), before reconciliation is built (C5) | §3, §3.1, §6, §11 question 1 |
+| Per-instance duplication of Patroni polling is resolved by the cluster runner in `cluster-entity.md` | §3 item 5 |
+| The member map and the scope check now point at the cluster-entity spec | §5.2, §11 question 4 |
+| Collected transitions are rows in `cluster_events`, with the same kind names as this contract | §6 |
+| Migration number removed; sample keys go into the well-known `ext.` list | §8 |
+| Test matrix is PG 14 to 18; the cloud conformance harness can run the Patroni tests | §10 |
 
 ---
 
@@ -36,7 +53,8 @@ verify the tool without reading PGPulse source.
 
 `internal/collector/cluster.go` (`ClusterCollector`, registered in the medium
 group, 60 s by default) with providers in `internal/cluster/patroni` and
-`internal/cluster/etcd`:
+`internal/cluster/etcd`. The keys below are the current ones under the M16
+naming standard (`docs/metric-naming.md`); M16 did not rename any of them:
 
 | Metric key | Labels | Source | Notes |
 |---|---|---|---|
@@ -69,16 +87,39 @@ Limits of the built-in collection that motivate the adapter:
    Patroni 3.x and 4.x.
 5. **Per-instance duplication.** Patroni and etcd settings are on each
    `InstanceConfig`, so a 3-member cluster configured on 3 instances is polled 3
-   times and stored under 3 `instance_id`s.
+   times and stored under 3 `instance_id`s. Resolved by `cluster-entity.md`: the
+   settings move to the cluster record, one cluster runner polls once, and the
+   series are written with `cluster_id` (§5.3 and §7.1 of that spec).
 6. **No DCS latency, no HA-loop timing, no pause/maintenance state, no
    scheduled switchover, no dynamic-config change, no `pending_restart`, no tags
    (`nofailover`, `noloadbalance`).**
 7. **No RCA use.** No node in `internal/rca/chains.go` references any
    `cluster.patroni.*` or `cluster.etcd.*` key.
 
-Items 2–4 are bugs or gaps in collected data and are tracked separately. The
-adapter covers items 1 and 6; RCA integration (item 7) is defined in §7 for both
-sources.
+Items 2–4 are defects in collected data and are fixed first (§3.1). Item 5 is
+resolved by the cluster entity. The adapter covers items 1 and 6; RCA
+integration (item 7) is defined in §7 for both sources.
+
+### 3.1 Collector fixes that come first (decided 2026-12-25)
+
+Reconciliation (§6) compares collected data with adapter data. It is not built
+on collected data known to be wrong, so these are fixed as their own pull
+request in iteration C3, before C5:
+
+| # | Defect | Fix | Test |
+|---|---|---|---|
+| F1 | A replica in state `streaming` is stored as `cluster.patroni.member_state = 0`, so every healthy replica on Patroni 3.x and later looks down | Treat `running` and `streaming` as healthy (`1`). Any other state is `0`. The raw state is kept on the member map (`cluster_members.last_state`) and in the `patroni.member.state_changed` event, so nothing is lost by the 0/1 key | Table-driven over every state string in §5.8, on recorded `/cluster` bodies from Patroni 3.x and 4.x |
+| F2 | `lag` is decoded as `int64`. A member whose lag Patroni reports as the string `unknown` would fail the decode of the whole `/cluster` response | Decode `lag` as a number or a string. `unknown` means no `cluster.patroni.member_lag_bytes` point for that member in that cycle (absent, not zero); the other members are stored as usual | A recorded body with `lag: "unknown"` on one member; first confirm on Patroni 3.x and 4.x which versions send it, and record the result in the test's comment |
+| F3 | `/history` rows are `[timeline, lsn, reason, timestamp, new_leader]`. The parser puts the timestamp (index 3) into `FromNode` for 5-element rows and reads `ToNode` only from 6-element rows | Read `timestamp` from index 3 and `new_leader` from index 4. `SwitchoverEvent` gains `Timeline` and `LSN`; `FromNode` is left empty, because `/history` does not carry the old leader | Recorded `/history` bodies with 4-element rows (older Patroni, no leader) and 5-element rows |
+| F4 | Roles `standby_leader` and `sync_standby` are counted as plain replicas, and `leader_count` matches only `leader` and `Leader` | `standby_leader` counts as the leader of a standby cluster for `leader_count`; `sync_standby` stays in `replica_count` and is kept as the `role` label. `master` and `primary` are accepted as spellings of `leader` | Table-driven over the role strings in §5.8 |
+
+F1 changes the meaning of a stored key for existing installations: replicas
+that showed `0` will show `1`, and an alert rule on
+`cluster.patroni.member_state` that was firing for healthy replicas stops. The
+changelog entry says so. No stored data is rewritten.
+
+The same pull request does not add `/history` consumption to the collector;
+that is question 2 in §11.
 
 ## 4. What the external tool adds
 
@@ -120,14 +161,17 @@ already runs on; it is optional.
 
 ### 5.2 Identity rules
 
-- `cluster_id` is the PGPulse cluster id. Every item also carries
-  `attributes.patroni_scope` (the Patroni `scope`). If PGPulse has collected a
-  `ClusterState.ClusterName` for that cluster and it differs, the item is
-  rejected with `scope_mismatch`. This prevents a misconfigured tool from writing
-  one cluster's failovers into another's timeline.
+- `cluster_id` is the PGPulse cluster id (`clusters.id`). Every item also carries
+  `attributes.patroni_scope` (the Patroni `scope`). If the cluster record has a
+  scope (`clusters.patroni.scope`, declared or learned from the first poll;
+  `cluster-entity.md` §6.2) and it differs, the item is rejected with
+  `scope_mismatch`. This prevents a misconfigured tool from writing one
+  cluster's failovers into another's timeline. A cluster whose `kind` is not
+  `patroni` rejects `patroni`-tier items with `wrong_cluster_kind`.
 - `member` is the **Patroni member name** (`name` in `patroni.yml`), not the
   hostname. PGPulse resolves it to an instance through the cluster's member map
-  (cluster-entity spec); unresolved members are kept as labels.
+  (`cluster-entity.md` §5.1 and §6.2), where the member name is the key;
+  unresolved members are kept as labels.
 - `source` is `patroni` for facts read from Patroni, `etcd` for facts read from
   etcd, `patroni-watch` for facts the tool derived (failover phases).
 
@@ -294,16 +338,21 @@ For authors: where each payload field comes from.
 
 ## 6. Reconciliation with the built-in collector
 
-PGPulse keeps collected and ingested data side by side. Rules:
+PGPulse keeps collected and ingested data side by side. Reconciliation is built
+in C5, after the collector fixes in §3.1 (C3). Rules:
 
-1. **Storage never merges.** Collected keys stay `cluster.patroni.*`, ingested
-   keys are `ext.patroni.*` and `ext_events`. The adapter can never write a
-   collected key (tier-adapter §5.2).
-2. **Timeline dedupe.** The cluster timeline derives collected transitions from
-   changes in `cluster.patroni.member_state`/`role` between snapshots. A collected
-   transition and an ingested `patroni.member.*_changed` for the same member and
-   target state within one collection interval are shown as **one** entry, timed
-   by the ingested event (more precise), with `confirmed_by: collected`.
+1. **Storage never merges.** Collected keys stay `cluster.patroni.*` and
+   collected transitions stay in `cluster_events`; ingested keys are
+   `ext.patroni.*` and ingested events are in `ext_events`. The adapter can
+   never write a collected key (tier-adapter §5.2).
+2. **Timeline dedupe.** The cluster runner writes a collected transition to
+   `cluster_events` when two consecutive snapshots differ, under the same kind
+   names as §5.3 (`cluster-entity.md` §8.2). A collected transition and an
+   ingested event of the same kind for the same member and target state, with
+   the ingested time inside the collection interval that ended at the collected
+   time, are shown as **one** entry, timed by the ingested event (more
+   precise), with `confirmed_by: collected`. Dedupe happens when the timeline
+   is read; neither row is changed.
 3. **Disagreement.** If at the same snapshot time the collector reports leader A
    and the adapter's most recent `leader.acquired` names B (and no later event
    explains it), the timeline shows both with a `source_disagreement` marker and
@@ -356,8 +405,9 @@ per-metric cooldown in `internal/rca/trigger.go`).
 
 ## 8. Data model deltas and migration
 
-No new tables. Everything fits `ext_events`, `metrics`, `ingest_coverage` from
-`021_external_ingest.sql` (tier-adapter §7.2).
+No new tables and no migration. Everything fits `ext_events`, `metrics` and
+`ingest_coverage` from the external-ingest migration (tier-adapter §7.2), and
+`cluster_events` from the clusters migration (`cluster-entity.md` §5.1).
 
 Additions:
 
@@ -367,6 +417,10 @@ Additions:
   allow-list for adapters whose scope includes `patroni` or `etcd` (unknown kinds
   under these prefixes are rejected with `unknown_kind`, so typos surface during
   conformance rather than silently never matching an RCA node).
+- The sample keys in §5.4 that PGPulse refers to (RCA nodes in §7, the clock
+  rule) are added to the well-known `ext.` list in `internal/metrickey`
+  (tier-adapter §4.2). All of them already follow the naming standard's unit
+  suffixes.
 - An optional partial index if timeline queries on failovers are slow:
   `CREATE INDEX … ON ext_events (cluster_id, starts_at DESC) WHERE kind LIKE 'patroni.failover%'`
   (in a later migration, only if measured).
@@ -403,11 +457,14 @@ is implemented, so C-03 and C-09 can be run by posting files.
 
 ## 10. Test plan (PGPulse side)
 
+**Collector fixes (C3, §3.1):** the tests named in that table, on recorded
+Patroni 3.x and 4.x response bodies under `internal/cluster/patroni/testdata/`.
+
 **Unit:**
 - Kind catalogue: each kind's required attributes and severity floor; unknown
   kind under `patroni.`/`etcd.` rejected.
-- `scope_mismatch` against collected `ClusterState.ClusterName`, and acceptance
-  when nothing has been collected yet.
+- `scope_mismatch` against `clusters.patroni.scope`, acceptance when the
+  cluster has no scope yet, and `wrong_cluster_kind` for a `streaming` cluster.
 - Reconciliation: dedupe of collected vs ingested transitions within one
   interval; `source_disagreement` detection; coverage gap rendering.
 - RCA: each chain in §7 on recorded fixtures (etcd fsync spike → DCS latency →
@@ -415,21 +472,22 @@ is implemented, so C-03 and C-09 can be run by posting files.
   provenance picks the ingested event; clock-skew widening applied.
 
 **Integration (`//go:build integration`):** a Patroni + etcd test cluster
-(testcontainers, 3 PostgreSQL members, PG 16 and 17), a reference implementation
+(testcontainers, 3 PostgreSQL members, PG 17 and 18, with one run on PG 14 as
+the oldest supported version), a reference implementation
 of the tool's failover detector built from §5.8, a forced switchover and a forced
 failover (stop the leader container); assert the conformance results C-09 to C-16
-programmatically. Because Docker is unavailable on the main dev workstation,
-this runs in CI only.
+programmatically. Docker is unavailable on the main dev workstation, so this
+runs in CI and in a cloud session with the conformance harness, which has a
+Docker daemon.
 
 **Auth:** inherits the tier-adapter matrix; additionally a token without the
 `etcd` tier cannot send `etcd.*` kinds.
 
 ## 11. Open questions
 
-1. **Fix the built-in collector first?** The `streaming` state mapping, the
-   `lag: "unknown"` risk and the `/history` index bug (§3) make collected Patroni
-   data less trustworthy than the adapter's. Fix in M17 before reconciliation is
-   built, or as part of it?
+1. **Fix the built-in collector first?** *Decided 2026-12-25:* yes. The
+   `streaming` state mapping, `lag: "unknown"` and the `/history` field order
+   are fixed as their own piece of work before reconciliation is built (§3.1).
 2. **Should the built-in collector consume `/history`** and emit
    `patroni.failover` summary events itself (coarse, but available without the
    external tool)? It would make HA chains usable for customers without the
@@ -438,10 +496,10 @@ this runs in CI only.
    latency and health semantics. Separate tiers (`consul`, `zookeeper`) or one
    `dcs` tier with a `dcs_type` attribute? This spec uses `etcd` because that is
    what PGPulse collects today.
-4. **Member map ownership.** The Patroni member name → instance mapping needs a
-   home in the cluster entity (cluster-entity spec). Until it exists, resolution
-   falls back to host matching, which fails when Patroni members are named
-   differently from hostnames.
+4. **Member map ownership.** *Resolved by `cluster-entity.md`:* the map is the
+   `cluster_members` table, keyed by Patroni member name, filled by discovery
+   from `(host, port)` and correctable by an operator when the addresses do not
+   match.
 5. **Auto-trigger on ingested events.** Should an incoming `patroni.failover`
    start an RCA run on its own (proposed), or only alerts on collected metrics, as
    today?
