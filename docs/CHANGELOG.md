@@ -25,6 +25,9 @@ Findings 4.1 and 4.2 of `docs/security/REVIEW-2026-11.md`, and the approval part
 - `/auth/login` and `/auth/refresh` are not in the audit log (they run before a user is known).
 - In live mode and log-only mode there is no database: audit entries go to the server log, and `/audit-log` answers `503`.
 - The playbook run wizard in the web UI does not show the new approval state or offer a `reason` field for session actions.
+## [M16 complete] — 2026-12-25 — Cut the anchor is closed
+
+All M16 items in `docs/roadmap.md` are done; the entries below this one describe them. Not verified in the repository and carried into M17: the demo provisioning fix on a fresh VM, and the agent OS metrics path against a live server. The starting plan for M17, approved on 2026-12-25, is in `docs/iterations/M17_00_12252026_starting-plan/M17_00_plan.md`. `docs/CODEBASE_DIGEST.md` is brought up to master `ff0c7ad`, and the M16 save point is `docs/save-points/SAVEPOINT_M16_20261225.md` (also `LATEST.md`).
 
 ---
 
