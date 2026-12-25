@@ -56,7 +56,7 @@ In persistent mode, PGPulse stores metrics in a dedicated PostgreSQL database wi
 ## Building from Source
 
 ```bash
-# Prerequisites: Go 1.25+, Node.js 22+, NSIS 3.x (for installer)
+# Prerequisites: Go 1.26+, Node.js 22+, NSIS 3.x (for installer)
 
 # Build the frontend
 cd web && npm install && npm run build && cd ..

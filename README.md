@@ -48,7 +48,7 @@ Counts are taken from the code.
 
 ### Build from source
 
-Needs Go 1.25 and Node.js with npm. The UI is embedded at build time, so build it first:
+Needs Go 1.26 and Node.js with npm. The UI is embedded at build time, so build it first:
 
 ```bash
 git clone https://github.com/ios9000/PGPulse_01.git

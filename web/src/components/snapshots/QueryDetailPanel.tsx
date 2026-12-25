@@ -1,7 +1,7 @@
 import { useQueryInsights } from '@/hooks/useSnapshots'
 import { QueryText } from './QueryText'
 import { EChartWrapper } from '@/components/ui/EChartWrapper'
-import { formatTimestamp } from '@/lib/formatters'
+import { escapeHtml, formatTimestamp } from '@/lib/formatters'
 import type { EChartsOption } from 'echarts'
 import type { PGSSQueryInsightPoint } from '@/types/models'
 
@@ -62,7 +62,7 @@ function buildMiniChart(
         const d = new Date(p.name)
         const ts = d.toLocaleString()
         const val = yAxisFormatter ? yAxisFormatter(p.data) : String(p.data)
-        return `${ts}<br/>${title}: <b>${val}</b>`
+        return `${escapeHtml(ts)}<br/>${escapeHtml(title)}: <b>${escapeHtml(val)}</b>`
       },
     },
   }
