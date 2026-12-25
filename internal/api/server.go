@@ -41,6 +41,7 @@ type APIServer struct {
 	jwtService        *auth.JWTService         // nil when auth disabled
 	userStore         auth.UserStore            // nil when auth disabled
 	rateLimiter       *auth.RateLimiter         // nil when auth disabled
+	sessionGuard      *auth.SessionGuard        // nil when auth disabled
 	logger            *slog.Logger
 	startTime         time.Time
 	pool              Pinger                    // nil when using LogStore
@@ -87,7 +88,12 @@ func New(cfg config.Config, store collector.MetricStore, pool Pinger,
 	if cfg.Auth.Enabled && authMode == auth.AuthEnabled {
 		rl = auth.NewRateLimiter(10, 15*time.Minute)
 	}
+	var guard *auth.SessionGuard
+	if userStore != nil {
+		guard = auth.NewSessionGuard(userStore, auth.DefaultSessionCacheTTL)
+	}
 	return &APIServer{
+		sessionGuard:      guard,
 		store:             store,
 		instances:         cfg.Instances,
 		serverCfg:         cfg.Server,
@@ -194,10 +200,12 @@ func (s *APIServer) Routes() http.Handler {
 			})
 			// Refresh is public (token is the credential).
 			r.Post("/auth/refresh", s.handleRefresh)
+			// Logout is public for the same reason: it takes the refresh token.
+			r.Post("/auth/logout", s.handleLogout)
 
 			// Protected routes — require a valid access token.
 			r.Group(func(r chi.Router) {
-				r.Use(auth.RequireAuth(s.jwtService, writeErrorRaw))
+				r.Use(auth.RequireAuth(s.jwtService, s.sessionGuard, writeErrorRaw))
 				r.Get("/auth/me", s.handleMe)
 				r.Get("/instances", s.handleListInstances)
 				r.Get("/instances/{id}", s.handleGetInstance)
@@ -388,9 +396,12 @@ func (s *APIServer) Routes() http.Handler {
 					"refresh_token": "disabled",
 				})
 			})
+			r.Post("/auth/logout", func(w http.ResponseWriter, _ *http.Request) {
+				writeJSON(w, http.StatusOK, map[string]string{"status": "signed out"})
+			})
 			// Inject implicit admin claims for downstream handlers.
 			r.Group(func(r chi.Router) {
-				r.Use(auth.NewAuthMiddleware(nil, auth.AuthDisabled, writeErrorRaw))
+				r.Use(auth.NewAuthMiddleware(nil, nil, auth.AuthDisabled, writeErrorRaw))
 				r.Get("/auth/me", s.handleMe)
 				r.Get("/instances", s.handleListInstances)
 				r.Get("/instances/{id}", s.handleGetInstance)

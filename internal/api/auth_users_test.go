@@ -139,9 +139,15 @@ func TestUserMgmt_LastSuperAdminIsKept(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			srv, store, jwtSvc := userMgmtFixture(t)
-			// "root" is deactivated out of band, leaving "root2" as the last
-			// active super_admin. A roles_admin token cannot reach it, so the
-			// call is made with root's still-valid super_admin token.
+			// "root" is deactivated out of band (directly in the store, as
+			// another server process would), leaving "root2" as the last
+			// active super_admin. Root's token is refused once the session
+			// cache notices; until then the store's own check is what keeps
+			// the last super_admin. The cache is warmed first to hold that
+			// window open.
+			if rr := doAs(t, srv, jwtSvc, store.usersID[1], http.MethodGet, "/api/v1/auth/me", nil); rr.Code != http.StatusOK {
+				t.Fatalf("warm-up: status = %d, want 200", rr.Code)
+			}
 			store.usersID[1].Active = false
 			rr := doAs(t, srv, jwtSvc, store.usersID[1], tt.method, tt.path, tt.body)
 			if rr.Code != http.StatusBadRequest {

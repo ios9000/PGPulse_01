@@ -2,6 +2,7 @@ package auth
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"strings"
 )
@@ -29,7 +30,7 @@ const (
 // NewAuthMiddleware returns the appropriate auth middleware based on mode.
 // When mode is AuthDisabled, it injects implicit admin claims into the context
 // so all downstream handlers see an authenticated super_admin user.
-func NewAuthMiddleware(jwtService *JWTService, mode AuthMode, errorWriter func(w http.ResponseWriter, code int, errCode, message string)) func(http.Handler) http.Handler {
+func NewAuthMiddleware(jwtService *JWTService, guard *SessionGuard, mode AuthMode, errorWriter func(w http.ResponseWriter, code int, errCode, message string)) func(http.Handler) http.Handler {
 	if mode == AuthDisabled {
 		return func(next http.Handler) http.Handler {
 			return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -45,14 +46,20 @@ func NewAuthMiddleware(jwtService *JWTService, mode AuthMode, errorWriter func(w
 			})
 		}
 	}
-	return RequireAuth(jwtService, errorWriter)
+	return RequireAuth(jwtService, guard, errorWriter)
 }
 
-// RequireAuth returns chi middleware that validates the Bearer token
-// and injects claims into the request context.
+// RequireAuth returns chi middleware that validates the Bearer token,
+// checks with guard that the token has not been revoked (user deleted or
+// deactivated, password or role changed), and injects claims into the
+// request context. guard is required; RequireAuth panics without one, so a
+// wiring mistake cannot silently turn revocation off.
 // errorWriter is provided by the API layer to write JSON error responses
 // without creating an import cycle (auth must not import api).
-func RequireAuth(jwtSvc *JWTService, errorWriter func(w http.ResponseWriter, code int, errCode, message string)) func(http.Handler) http.Handler {
+func RequireAuth(jwtSvc *JWTService, guard *SessionGuard, errorWriter func(w http.ResponseWriter, code int, errCode, message string)) func(http.Handler) http.Handler {
+	if guard == nil {
+		panic("auth.RequireAuth: nil SessionGuard")
+	}
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			header := r.Header.Get("Authorization")
@@ -75,6 +82,17 @@ func RequireAuth(jwtSvc *JWTService, errorWriter func(w http.ResponseWriter, cod
 
 			if claims.Type != TokenAccess {
 				errorWriter(w, http.StatusUnauthorized, "UNAUTHORIZED", "expected access token")
+				return
+			}
+
+			if err := guard.Check(r.Context(), claims); err != nil {
+				if errors.Is(err, ErrTokenRevoked) {
+					errorWriter(w, http.StatusUnauthorized, "UNAUTHORIZED", "invalid or expired token")
+					return
+				}
+				// The user could not be read. Fail closed, but not with 401:
+				// the token may be fine and the client should retry, not sign out.
+				errorWriter(w, http.StatusServiceUnavailable, "SERVICE_UNAVAILABLE", "authentication is temporarily unavailable")
 				return
 			}
 

@@ -174,9 +174,16 @@ type UserStore interface {
     UpdatePassword(ctx context.Context, id int64, passwordHash string) error
     UpdateLastLogin(ctx context.Context, id int64) error
     Delete(ctx context.Context, id int64) error
+    // Token revocation and refresh rotation (security fix 9)
+    SaveRefreshToken(ctx context.Context, tokenID string, userID int64, expiresAt time.Time) error
+    ConsumeRefreshToken(ctx context.Context, tokenID string, userID int64) (RefreshUse, error)
+    DeleteRefreshToken(ctx context.Context, tokenID string, userID int64) error
+    RevokeTokens(ctx context.Context, userID int64) error
 }
 
-// JWT: HS256, access (24h) + refresh (7d), stateless
+// JWT: HS256, access (24h) + refresh (7d, single-use, rotated on /auth/refresh)
+// Revocation: users.token_version is embedded in tokens and checked by RequireAuth
+//   through auth.SessionGuard (15s cache); refresh token ids live in auth_refresh_tokens
 // RBAC — 4 roles:
 //   super_admin: user_management + instance_management + alert_management + view_all + self_management
 //   roles_admin: user_management + view_all + self_management

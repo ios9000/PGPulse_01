@@ -1,5 +1,6 @@
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { apiFetch } from '@/lib/api'
+import { useAuthStore } from '@/stores/authStore'
 
 interface UserResponse {
   id: number
@@ -105,7 +106,13 @@ export function useChangePassword() {
           new_password: payload.newPassword,
         }),
       })
-      return res.json()
+      const data = await res.json()
+      // A password change ends every session of the user. The server returns
+      // a new token pair so that this one continues.
+      if (data?.access_token && data?.refresh_token) {
+        useAuthStore.getState().setTokens(data.access_token, data.refresh_token, data.expires_in)
+      }
+      return data
     },
   })
 }

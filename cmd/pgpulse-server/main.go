@@ -506,11 +506,9 @@ func main() {
 
 			warnPlaceholderAdminPassword(ctx, userStore, cfg.Auth.InitialAdmin, logger)
 
-			refreshSecret := cfg.Auth.RefreshSecret
-			if refreshSecret == "" {
-				refreshSecret = cfg.Auth.JWTSecret
-			}
-			jwtSvc := auth.NewJWTService(cfg.Auth.JWTSecret, refreshSecret, cfg.Auth.AccessTokenTTL, cfg.Auth.RefreshTokenTTL)
+			// An empty refresh_secret makes the service derive a separate
+			// refresh key from jwt_secret; the two are never the same key.
+			jwtSvc := auth.NewJWTService(cfg.Auth.JWTSecret, cfg.Auth.RefreshSecret, cfg.Auth.AccessTokenTTL, cfg.Auth.RefreshTokenTTL)
 			apiServer := api.New(cfg, store, pinger, jwtSvc, userStore, logger,
 				alertRuleStore, alertHistoryStore, apiEvaluator, notifierRegistry, instanceStore,
 				false, 0, auth.AuthEnabled)

@@ -8,6 +8,7 @@ import (
 	"io"
 	"log/slog"
 	"testing"
+	"time"
 
 	"github.com/ios9000/PGPulse_01/internal/auth"
 	"github.com/ios9000/PGPulse_01/internal/storage"
@@ -221,5 +222,214 @@ func TestPGUserStore_Update_ConcurrentDemotion(t *testing.T) {
 		if b, err = store.Create(ctx, "b", "hash", super); err != nil {
 			t.Fatal(err)
 		}
+	}
+}
+
+// Security fix 9: the token version moves on exactly when issued tokens must
+// stop working, and the user's refresh tokens go with it.
+func TestPGUserStore_TokenVersion(t *testing.T) {
+	pool := setupIntegrationDB(t)
+	store := auth.NewPGUserStore(pool)
+	ctx := context.Background()
+
+	if _, err := store.Create(ctx, "root", "hash", string(auth.RoleSuperAdmin)); err != nil {
+		t.Fatalf("Create root: %v", err)
+	}
+	u, err := store.Create(ctx, "dana", "hash", string(auth.RoleDBA))
+	if err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+	if u.TokenVersion != 1 {
+		t.Fatalf("TokenVersion of a new user = %d, want 1", u.TokenVersion)
+	}
+
+	version := func() int64 {
+		t.Helper()
+		got, err := store.GetByID(ctx, u.ID)
+		if err != nil {
+			t.Fatalf("GetByID: %v", err)
+		}
+		return got.TokenVersion
+	}
+	refreshTokens := func() int {
+		t.Helper()
+		var n int
+		if err := pool.QueryRow(ctx,
+			`SELECT count(*) FROM auth_refresh_tokens WHERE user_id = $1`, u.ID).Scan(&n); err != nil {
+			t.Fatalf("count refresh tokens: %v", err)
+		}
+		return n
+	}
+	save := func(id string) {
+		t.Helper()
+		if err := store.SaveRefreshToken(ctx, id, u.ID, time.Now().Add(time.Hour)); err != nil {
+			t.Fatalf("SaveRefreshToken: %v", err)
+		}
+	}
+
+	dba := string(auth.RoleDBA)
+	appAdmin := string(auth.RoleAppAdmin)
+	active, inactive := true, false
+	steps := []struct {
+		name     string
+		do       func() error
+		wantBump bool
+	}{
+		{"update with the same role", func() error { return store.Update(ctx, u.ID, auth.UpdateFields{Role: &dba}) }, false},
+		{"update with the same active flag", func() error { return store.Update(ctx, u.ID, auth.UpdateFields{Active: &active}) }, false},
+		{"last login", func() error { return store.UpdateLastLogin(ctx, u.ID) }, false},
+		{"role change", func() error { return store.Update(ctx, u.ID, auth.UpdateFields{Role: &appAdmin}) }, true},
+		{"deactivation", func() error { return store.Update(ctx, u.ID, auth.UpdateFields{Active: &inactive}) }, true},
+		{"reactivation", func() error { return store.Update(ctx, u.ID, auth.UpdateFields{Active: &active}) }, true},
+		{"password change", func() error { return store.UpdatePassword(ctx, u.ID, "hash2") }, true},
+		{"explicit revocation", func() error { return store.RevokeTokens(ctx, u.ID) }, true},
+	}
+	for i, step := range steps {
+		save("step-" + step.name)
+		before := version()
+		if err := step.do(); err != nil {
+			t.Fatalf("%s: %v", step.name, err)
+		}
+		after := version()
+		switch {
+		case step.wantBump && after != before+1:
+			t.Errorf("%s: token version %d -> %d, want +1", step.name, before, after)
+		case !step.wantBump && after != before:
+			t.Errorf("%s: token version %d -> %d, want unchanged", step.name, before, after)
+		}
+		if step.wantBump && refreshTokens() != 0 {
+			t.Errorf("%s: %d refresh tokens left, want 0", step.name, refreshTokens())
+		}
+		if !step.wantBump && refreshTokens() == 0 {
+			t.Errorf("%s (step %d): refresh tokens were removed", step.name, i)
+		}
+	}
+
+	// Deleting the user removes its refresh tokens.
+	save("before-delete")
+	if err := store.Delete(ctx, u.ID); err != nil {
+		t.Fatalf("Delete: %v", err)
+	}
+	if refreshTokens() != 0 {
+		t.Errorf("%d refresh tokens left after the user was deleted", refreshTokens())
+	}
+}
+
+func TestPGUserStore_RefreshTokenUsedOnce(t *testing.T) {
+	pool := setupIntegrationDB(t)
+	store := auth.NewPGUserStore(pool)
+	ctx := context.Background()
+
+	u, err := store.Create(ctx, "dana", "hash", string(auth.RoleDBA))
+	if err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+	other, err := store.Create(ctx, "eve", "hash", string(auth.RoleDBA))
+	if err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+	consume := func(id string, userID int64) auth.RefreshUse {
+		t.Helper()
+		use, err := store.ConsumeRefreshToken(ctx, id, userID)
+		if err != nil {
+			t.Fatalf("ConsumeRefreshToken(%s): %v", id, err)
+		}
+		return use
+	}
+
+	if err := store.SaveRefreshToken(ctx, "tok-1", u.ID, time.Now().Add(time.Hour)); err != nil {
+		t.Fatalf("SaveRefreshToken: %v", err)
+	}
+	if got := consume("tok-1", other.ID).Outcome; got != auth.RefreshUnknown {
+		t.Errorf("another user's token: outcome = %v, want RefreshUnknown", got)
+	}
+	if got := consume("tok-1", u.ID).Outcome; got != auth.RefreshConsumed {
+		t.Errorf("first use: outcome = %v, want RefreshConsumed", got)
+	}
+	second := consume("tok-1", u.ID)
+	if second.Outcome != auth.RefreshReused {
+		t.Errorf("second use: outcome = %v, want RefreshReused", second.Outcome)
+	}
+	if second.SinceFirstUse < 0 || second.SinceFirstUse > time.Minute {
+		t.Errorf("second use: SinceFirstUse = %v, want a small positive duration", second.SinceFirstUse)
+	}
+	// An earlier first use is reported as such.
+	if _, err := pool.Exec(ctx,
+		`UPDATE auth_refresh_tokens SET consumed_at = now() - interval '5 minutes' WHERE token_id = 'tok-1'`); err != nil {
+		t.Fatal(err)
+	}
+	if got := consume("tok-1", u.ID).SinceFirstUse; got < 4*time.Minute || got > 6*time.Minute {
+		t.Errorf("SinceFirstUse = %v, want about 5 minutes", got)
+	}
+
+	if got := consume("never-issued", u.ID).Outcome; got != auth.RefreshUnknown {
+		t.Errorf("unknown token: outcome = %v, want RefreshUnknown", got)
+	}
+
+	// An expired token cannot be used, and the next save removes it.
+	if err := store.SaveRefreshToken(ctx, "tok-expired", u.ID, time.Now().Add(-time.Minute)); err != nil {
+		t.Fatalf("SaveRefreshToken: %v", err)
+	}
+	if got := consume("tok-expired", u.ID).Outcome; got != auth.RefreshUnknown {
+		t.Errorf("expired token: outcome = %v, want RefreshUnknown", got)
+	}
+	if err := store.SaveRefreshToken(ctx, "tok-2", u.ID, time.Now().Add(time.Hour)); err != nil {
+		t.Fatalf("SaveRefreshToken: %v", err)
+	}
+	var expired int
+	if err := pool.QueryRow(ctx,
+		`SELECT count(*) FROM auth_refresh_tokens WHERE token_id = 'tok-expired'`).Scan(&expired); err != nil {
+		t.Fatal(err)
+	}
+	if expired != 0 {
+		t.Error("expired refresh token was not removed by the next save")
+	}
+
+	// Sign-out forgets the token.
+	if err := store.DeleteRefreshToken(ctx, "tok-2", u.ID); err != nil {
+		t.Fatalf("DeleteRefreshToken: %v", err)
+	}
+	if got := consume("tok-2", u.ID).Outcome; got != auth.RefreshUnknown {
+		t.Errorf("deleted token: outcome = %v, want RefreshUnknown", got)
+	}
+}
+
+// Of many concurrent requests with one refresh token, exactly one may be
+// given a new pair.
+func TestPGUserStore_RefreshTokenConcurrentUse(t *testing.T) {
+	pool := setupIntegrationDB(t)
+	store := auth.NewPGUserStore(pool)
+	ctx := context.Background()
+
+	u, err := store.Create(ctx, "dana", "hash", string(auth.RoleDBA))
+	if err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+	if err := store.SaveRefreshToken(ctx, "tok", u.ID, time.Now().Add(time.Hour)); err != nil {
+		t.Fatalf("SaveRefreshToken: %v", err)
+	}
+
+	const workers = 8
+	outcomes := make(chan auth.RefreshOutcome, workers)
+	start := make(chan struct{})
+	for i := 0; i < workers; i++ {
+		go func() {
+			<-start
+			use, err := store.ConsumeRefreshToken(ctx, "tok", u.ID)
+			if err != nil {
+				t.Errorf("ConsumeRefreshToken: %v", err)
+			}
+			outcomes <- use.Outcome
+		}()
+	}
+	close(start)
+	consumed := 0
+	for i := 0; i < workers; i++ {
+		if <-outcomes == auth.RefreshConsumed {
+			consumed++
+		}
+	}
+	if consumed != 1 {
+		t.Errorf("%d requests consumed the token, want exactly 1", consumed)
 	}
 }

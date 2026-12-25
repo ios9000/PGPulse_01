@@ -10,7 +10,8 @@
 ## Authentication
 - JWT tokens (HS256) with bcrypt-hashed passwords
 - Access token expiry: configurable (default 24h)
-- Refresh token expiry: configurable (default 7d), stateless
+- Refresh token expiry: configurable (default 7d); single-use, rotated on refresh, signed with a key separate from the access key
+- Tokens carry the user's token_version; any change that should end sessions must increase it (auth.UserStore.RevokeTokens)
 - RBAC: admin (full access) and viewer (read-only)
 - All mutations require Bearer token
 - CSRF tokens for browser-submitted forms (deferred to M5)

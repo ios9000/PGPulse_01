@@ -1,3 +1,26 @@
+## [M17 security fix 9] — 2026-12-25 — sign-in tokens can be revoked
+
+Fix 9 of `docs/security/REVIEW-2026-11.md` (finding 1.4).
+
+### Changed (breaking: every user signs in again after the upgrade)
+- **Tokens carry a version.** Each user has a `token_version` (migration `029_token_revocation.sql`), embedded in every access and refresh token and compared on every authenticated request and on `/auth/refresh`. A password change, an admin password reset, a role change, deactivation and deletion end the user's tokens at once instead of when they expire. Tokens issued before the upgrade carry no version and are refused, so everyone signs in once more.
+- **Refresh tokens are single-use.** `/auth/refresh` now returns a new `refresh_token` together with the access token and the old one stops working. A refresh token presented again more than 10 seconds after its first use is treated as stolen: every token of that user is revoked and the event is logged. Within 10 seconds the second request is only refused, which is what two browser tabs racing look like.
+- **Refresh tokens never share a key with access tokens.** With `auth.refresh_secret` empty, a separate refresh key is derived from `auth.jwt_secret`, so existing configs keep working and an access token is no longer accepted by `/auth/refresh`. A configured `auth.refresh_secret` must be at least 32 characters and different from `auth.jwt_secret`; startup fails otherwise.
+- `/auth/refresh` checks the token's `type` claim.
+- `PUT /auth/me/password` returns a new token pair, so the session that changed the password continues and all others end.
+- API clients that call `/auth/refresh` must store the returned `refresh_token`. The web UI does.
+
+### Added
+- `POST /auth/logout` takes a `refresh_token` and forgets it. The web UI calls it on sign-out.
+- Table `auth_refresh_tokens` holds the id and expiry of issued refresh tokens (no token material). Expired rows are removed at the next sign-in.
+
+### Notes
+- An authenticated request reads the user at most once per 15 seconds (in-memory cache). Changes made through the API apply to the next request; a change made by another server process or directly in the database is seen within 15 seconds.
+- If the user cannot be read (storage down), authenticated requests get 503, not 401.
+- Migration numbers 023 to 028 are reserved for the other M17 hardening pull requests; until they merge there is a gap before 029. Migrations apply in name order, so the gap is harmless.
+
+---
+
 ## [M16 agent default] — 2026-12-25 — the agent is the default OS metrics path
 
 ### Changed (breaking for deployments that relied on the old default)

@@ -26,7 +26,7 @@ storage:
 auth:
   enabled: true
   jwt_secret: ""      # REQUIRED: at least 32 random characters
-  refresh_secret: ""  # separate secret for refresh tokens; defaults to jwt_secret if empty
+  refresh_secret: ""  # optional: 32+ characters, different from jwt_secret; empty derives a separate key from jwt_secret
   access_token_ttl: 24h
   refresh_token_ttl: 168h   # 7 days
   bcrypt_cost: 12

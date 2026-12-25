@@ -146,6 +146,24 @@ storage:
 			wantErr: "auth.refresh_secret is the published example value",
 		},
 		{
+			name: "refresh secret equal to jwt secret rejected",
+			yaml: storage + "auth:\n  jwt_secret: \"" + testSecret +
+				"\"\n  refresh_secret: \"" + testSecret + "\"\n" + instances,
+			wantErr: "auth.refresh_secret must differ from auth.jwt_secret",
+		},
+		{
+			name: "short refresh secret rejected",
+			yaml: storage + "auth:\n  jwt_secret: \"" + testSecret +
+				"\"\n  refresh_secret: \"too-short\"\n" + instances,
+			wantErr: "auth.refresh_secret must be at least 32 characters",
+		},
+		{
+			name: "distinct refresh secret accepted",
+			yaml: storage + "auth:\n  jwt_secret: \"" + testSecret +
+				"\"\n  refresh_secret: \"another-secret-of-at-least-32-characters\"\n" + instances,
+			wantEnabled: true,
+		},
+		{
 			name: "changeme admin password rejected",
 			yaml: storage + "auth:\n  jwt_secret: \"" + testSecret +
 				"\"\n  initial_admin:\n    username: admin\n    password: changeme\n" + instances,

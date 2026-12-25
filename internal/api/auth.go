@@ -1,10 +1,12 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
 	"strconv"
+	"time"
 
 	"github.com/go-chi/chi/v5"
 
@@ -21,6 +23,13 @@ type loginRequest struct {
 type refreshRequest struct {
 	RefreshToken string `json:"refresh_token"`
 }
+
+// refreshReuseGrace is how long after its first use a refresh token may be
+// presented again without being treated as stolen. Two tabs of the same
+// browser share one refresh token and can race; the loser is refused, but the
+// user's other tokens are left alone. A reuse after this window revokes every
+// token of the user.
+const refreshReuseGrace = 10 * time.Second
 
 // loginResponse is the JSON body returned on successful login.
 type loginResponse struct {
@@ -116,8 +125,9 @@ func (s *APIServer) handleLogin(w http.ResponseWriter, r *http.Request) {
 		s.logger.Warn("failed to update last login", "user_id", user.ID, "err", err)
 	}
 
-	pair, err := s.jwtService.GenerateTokenPair(user)
+	pair, err := s.issueTokenPair(r.Context(), user)
 	if err != nil {
+		s.logger.Error("failed to issue tokens", "user_id", user.ID, "err", err)
 		writeError(w, http.StatusInternalServerError, "INTERNAL_ERROR", "failed to generate tokens")
 		return
 	}
@@ -152,7 +162,11 @@ func (s *APIServer) handleRefresh(w http.ResponseWriter, r *http.Request) {
 	// Fetch current user to pick up any role changes since the refresh token was issued.
 	user, err := s.userStore.GetByID(r.Context(), claims.UserID)
 	if err != nil {
-		writeError(w, http.StatusUnauthorized, "UNAUTHORIZED", "user not found")
+		if errors.Is(err, auth.ErrUserNotFound) {
+			writeError(w, http.StatusUnauthorized, "UNAUTHORIZED", "invalid refresh token")
+			return
+		}
+		writeError(w, http.StatusInternalServerError, "INTERNAL_ERROR", "failed to refresh token")
 		return
 	}
 
@@ -161,16 +175,102 @@ func (s *APIServer) handleRefresh(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	accessToken, err := s.jwtService.GenerateAccessToken(user)
+	// A password change, role change or revocation moved the version on.
+	if claims.TokenVersion != user.TokenVersion {
+		writeError(w, http.StatusUnauthorized, "UNAUTHORIZED", "invalid refresh token")
+		return
+	}
+
+	// Rotation: a refresh token is exchanged exactly once.
+	use, err := s.userStore.ConsumeRefreshToken(r.Context(), claims.ID, user.ID)
 	if err != nil {
+		s.logger.Error("failed to consume refresh token", "user_id", user.ID, "err", err)
+		writeError(w, http.StatusInternalServerError, "INTERNAL_ERROR", "failed to refresh token")
+		return
+	}
+	switch use.Outcome {
+	case auth.RefreshConsumed:
+		// First use — continue below.
+	case auth.RefreshReused:
+		if use.SinceFirstUse > refreshReuseGrace {
+			// The token was exchanged before and has come back: either the
+			// holder of the old token or the holder of the new one is not the
+			// user. End every session of the user.
+			s.logger.Warn("refresh token reuse detected; revoking all tokens of the user",
+				"user_id", user.ID, "username", user.Username,
+				"since_first_use", use.SinceFirstUse.Round(time.Second).String(),
+				"remote_addr", r.RemoteAddr)
+			if err := s.revokeUserTokens(r.Context(), user.ID); err != nil {
+				s.logger.Error("failed to revoke tokens after refresh reuse", "user_id", user.ID, "err", err)
+			}
+		}
+		writeError(w, http.StatusUnauthorized, "UNAUTHORIZED", "invalid refresh token")
+		return
+	default:
+		writeError(w, http.StatusUnauthorized, "UNAUTHORIZED", "invalid refresh token")
+		return
+	}
+
+	pair, err := s.issueTokenPair(r.Context(), user)
+	if err != nil {
+		s.logger.Error("failed to issue tokens", "user_id", user.ID, "err", err)
 		writeError(w, http.StatusInternalServerError, "INTERNAL_ERROR", "failed to generate token")
 		return
 	}
 
 	writeJSON(w, http.StatusOK, map[string]any{
-		"access_token": accessToken,
-		"expires_in":   int64(s.jwtService.AccessTokenTTL().Seconds()),
+		"access_token":  pair.AccessToken,
+		"refresh_token": pair.RefreshToken,
+		"expires_in":    pair.ExpiresIn,
 	})
+}
+
+// handleLogout forgets the presented refresh token, so it cannot be exchanged
+// after the user signs out. It answers 200 whether or not the token was
+// valid: the caller is signing out either way.
+func (s *APIServer) handleLogout(w http.ResponseWriter, r *http.Request) {
+	var req refreshRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "BAD_REQUEST", "invalid request body")
+		return
+	}
+	if claims, err := s.jwtService.ValidateRefreshToken(req.RefreshToken); err == nil {
+		if err := s.userStore.DeleteRefreshToken(r.Context(), claims.ID, claims.UserID); err != nil {
+			s.logger.Error("failed to delete refresh token on logout", "user_id", claims.UserID, "err", err)
+			writeError(w, http.StatusInternalServerError, "INTERNAL_ERROR", "failed to sign out")
+			return
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"status": "signed out"})
+}
+
+// issueTokenPair generates an access and refresh token for the user and
+// records the refresh token so that it can be used exactly once.
+func (s *APIServer) issueTokenPair(ctx context.Context, user *auth.User) (*auth.TokenPair, error) {
+	pair, err := s.jwtService.GenerateTokenPair(user)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.userStore.SaveRefreshToken(ctx, pair.RefreshID, user.ID, pair.RefreshExpiresAt); err != nil {
+		return nil, err
+	}
+	return pair, nil
+}
+
+// revokeUserTokens invalidates every token of the user and makes the change
+// visible to the next request.
+func (s *APIServer) revokeUserTokens(ctx context.Context, userID int64) error {
+	err := s.userStore.RevokeTokens(ctx, userID)
+	s.forgetSession(userID)
+	return err
+}
+
+// forgetSession drops the cached token state of a user. Call it after every
+// change that revokes the user's tokens in the store.
+func (s *APIServer) forgetSession(userID int64) {
+	if s.sessionGuard != nil {
+		s.sessionGuard.Invalidate(userID)
+	}
 }
 
 func (s *APIServer) handleMe(w http.ResponseWriter, r *http.Request) {
@@ -294,6 +394,8 @@ func (s *APIServer) handleUpdateUser(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
+	// A role or active change revoked the user's tokens in the store.
+	s.forgetSession(id)
 	writeJSON(w, http.StatusOK, map[string]string{"status": "updated"})
 }
 
@@ -360,6 +462,7 @@ func (s *APIServer) handleDeleteUser(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	s.forgetSession(id)
 	writeJSON(w, http.StatusOK, map[string]string{"status": "deleted"})
 }
 
@@ -397,6 +500,8 @@ func (s *APIServer) handleAdminResetPassword(w http.ResponseWriter, r *http.Requ
 		return
 	}
 
+	// The store revoked every token of the user together with the change.
+	s.forgetSession(id)
 	writeJSON(w, http.StatusOK, map[string]string{"status": "password reset"})
 }
 
@@ -433,5 +538,22 @@ func (s *APIServer) handleChangePassword(w http.ResponseWriter, r *http.Request)
 		writeError(w, http.StatusInternalServerError, "INTERNAL_ERROR", "failed to update password")
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]string{"status": "password changed"})
+	// The change revoked every token of the user, this session's included.
+	// Issue a new pair so the caller stays signed in; all other sessions end.
+	s.forgetSession(claims.UserID)
+	resp := map[string]any{"status": "password changed"}
+	updated, err := s.userStore.GetByID(r.Context(), claims.UserID)
+	if err == nil {
+		var pair *auth.TokenPair
+		if pair, err = s.issueTokenPair(r.Context(), updated); err == nil {
+			resp["access_token"] = pair.AccessToken
+			resp["refresh_token"] = pair.RefreshToken
+			resp["expires_in"] = pair.ExpiresIn
+		}
+	}
+	if err != nil {
+		// The password is changed; the caller signs in again.
+		s.logger.Warn("password changed but new tokens could not be issued", "user_id", claims.UserID, "err", err)
+	}
+	writeJSON(w, http.StatusOK, resp)
 }
