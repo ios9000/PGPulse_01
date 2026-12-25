@@ -147,8 +147,19 @@ func validateInstanceDSN(raw string, allowUnixSockets bool) (validatedDSN, error
 	// makes the driver fall back to PGPASSWORD from the PGPulse process
 	// environment and offer it to a host the caller chose. A ~/.pgpass entry,
 	// which is matched by host, still applies to an empty password.
-	u.User = url.UserPassword(user, settings["password"])
+	//
+	// An empty password is written as the query parameter "password=": pgx
+	// (since v5.13) treats an empty password in the URL authority ("user:@")
+	// as absent and falls back to PGPASSWORD, but an explicit empty parameter
+	// still shadows the environment.
+	password := settings["password"]
 	q := url.Values{}
+	if password == "" {
+		u.User = url.User(user)
+		q.Set("password", "")
+	} else {
+		u.User = url.UserPassword(user, password)
+	}
 	if isSocket {
 		// A socket directory cannot sit in the URL authority.
 		q.Set("host", host)
@@ -176,7 +187,7 @@ func validateInstanceDSN(raw string, allowUnixSockets bool) (validatedDSN, error
 	if err != nil {
 		return validatedDSN{}, dsnErrorf("dsn could not be parsed")
 	}
-	if cfg.Host != host || int(cfg.Port) != port || len(cfg.Fallbacks) > 1 {
+	if cfg.Host != host || int(cfg.Port) != port || len(cfg.Fallbacks) > 1 || cfg.User != user {
 		return validatedDSN{}, dsnErrorf("dsn could not be parsed")
 	}
 
