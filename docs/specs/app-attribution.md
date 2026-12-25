@@ -15,7 +15,7 @@ locked on 2026-12-25 and brings the text up to `master` at `ff0c7ad`.
 
 | Change | Where |
 |---|---|
-| **Decided:** query text is not stored by default; only the fingerprint is | §4.2, §4.5, §6.5, §9 question 1 |
+| **Decided:** query text is not stored by default; only the fingerprint is. When the opt-in is on, stored text is readable only by `super_admin` and `dba` | §4.2, §4.5, §6.5, §9 question 1 |
 | **Decided:** OTLP spans are accepted as JSON only in M17; no protobuf dependency | §4.5, §9 question 3 |
 | The `pg.app.*` keys are checked against the M16 naming standard and must be added to the key catalog | §4.1 |
 | Migration number removed; 022 is taken | §6.3 |
@@ -140,7 +140,8 @@ LIMIT $1
   - the text is kept in `activity_samples.query_text` only, truncated to
     `track_activity_query_size`, and follows that table's 14-day retention;
   - it is returned by the API only to callers holding `instance_management`,
-    and it is never part of an evidence export. Finding 2.5 of
+    that is `super_admin` and `dba` (confirmed 2026-12-25), and it is never
+    part of an evidence export. Finding 2.5 of
     `docs/security/REVIEW-2026-11.md` is that raw query text is visible to
     every role elsewhere in the API; this feature does not add to it.
   Span query text (§4.5) is never stored, whatever the setting.

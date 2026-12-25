@@ -21,7 +21,7 @@ locked on 2026-12-25 and brings the text up to `master` at `ff0c7ad`.
 | **Decided:** OTLP spans are JSON only in M17, no protobuf dependency | §12 question 4, `app-attribution.md` §4.5 |
 | Migration numbers removed. 020 to 022 are taken; files are named without a number until merge | §7 |
 | The cluster prerequisite now points at the cluster-entity spec instead of a sketch | §3, §7.1, §8 |
-| One tier vocabulary for collectors and adapters (proposal) | §4.1, §12 question 7 |
+| **Decided:** one tier vocabulary for collectors and adapters: `patroni-etcd` split into `patroni` and `etcd`, `proxy` added (confirmed 2026-12-25) | §4.1, §12 question 7 |
 | `ext.` joins the metric naming standard and the key catalog | §4.2 |
 | The adapter audit table is dropped in favour of the audit table from security fix 7; the rate limiter is the one from fix 8; the body limit builds on fix 12 | §5.1, §5.4, §5.5, §7.2, §10 |
 | "Current state" reflects auth after security fixes 1 to 6 | §3 |
@@ -136,8 +136,9 @@ What this changes in `docs/collectors.md`, which today lists `postgres`,
   evidence about the machine underneath it (reboot, kernel panic, hypervisor
   migration, hardware fault).
 
-This vocabulary is a proposal and is the one item in this revision that was not
-among the decisions of 2026-12-25 (§12 question 7).
+This vocabulary was confirmed on 2026-12-25 (§12 question 7). `docs/collectors.md`
+and the `Tier:` lines in the collector doc comments are brought into line with
+it in the first build iteration that touches a collector (C3).
 
 ### 4.2 `ext.` in the metric naming standard
 
@@ -960,10 +961,9 @@ dev box; p99 ingest latency < 200 ms; no growth in goroutines.
    15 minutes late)? Proposal: no auto re-run in M17; show "new evidence since
    analysis" on the incident page with a manual re-run button.
 7. **Tier vocabulary.** `docs/collectors.md` (M16) uses `patroni-etcd` and an
-   empty `environment` tier. §4.1 proposes one list: split `patroni` and
-   `etcd`, add `proxy`, drop `environment`, keep `os` (collected) apart from
-   `host` (ingested). Still to confirm; it was not among the decisions of
-   2026-12-25.
+   empty `environment` tier. *Decided 2026-12-25:* the one list in §4.1: split
+   `patroni` and `etcd`, add `proxy`, drop `environment`, keep `os` (collected)
+   apart from `host` (ingested).
 8. **Hardening order.** C4 needs fixes 7, 8 and 12 merged. If one of them is
    late, C4 can merge behind a config switch that keeps the ingest routes off
    (`ingest.enabled: false`, the default until all three are in), instead of

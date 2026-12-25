@@ -68,7 +68,7 @@ Checked against `master` at `ff0c7ad`.
 | **Member** | A PostgreSQL node of the cluster as the cluster's own tooling names it. For `patroni` clusters the member name is the Patroni member name. A member may or may not be a registered PGPulse instance. |
 | **Member map** | The table that resolves a member name, hostname or alias to an `instance_id`. |
 | **Component** | A non-PostgreSQL part of the cluster's access path that PGPulse registers by address: a PgBouncer, an HAProxy, a virtual IP or other fixed endpoint. |
-| **Standalone instance** | An instance with no cluster (`instances.cluster_id IS NULL`). A single server needs no cluster record. |
+| **Standalone instance** | An instance with no cluster (`instances.cluster_id IS NULL`). A single server needs no cluster record (confirmed 2026-12-25). |
 | **Cluster-scoped row** | A metric or event that describes the cluster and has no single instance (`leader_count`, etcd quorum, an ingested UPS event). |
 
 ## 5. Data model
@@ -655,10 +655,10 @@ response body.
 
 ## 13. Open questions
 
-1. **Standalone instances.** This spec leaves an instance with no replicas
-   without a cluster. The alternative is an implicit one-member cluster for
-   every instance, so RCA and the timeline have one code path. Proposal: no
-   implicit clusters in M17; revisit when incidents become cluster-scoped (C7).
+1. **Standalone instances.** *Decided 2026-12-25:* a standalone server gets
+   no cluster record. There are no implicit one-member clusters; code that
+   works per cluster (the timeline, cluster-scoped RCA in C7) must handle an
+   instance whose `cluster_id` is NULL.
 2. **Cascading and delayed standbys, and standbys in another data centre** are
    members like any other. Is a cluster-level notion of "site" needed in M17
    for chains such as a network partition between sites? Proposal: no; a
