@@ -682,7 +682,7 @@ func startServer(ctx context.Context, stop context.CancelFunc, cfg config.Config
 	pbStore playbook.PlaybookStore, pbResolver *playbook.Resolver,
 	fcEngine *forecast.ForecastEngine) {
 
-	orch := orchestrator.New(cfg, store, logger, evaluator, dispatcher)
+	orch := orchestrator.New(cfg, store, logger, evaluator, dispatcher, instStore)
 	apiServer.SetConnProvider(orch)
 
 	// M15_01: Wire forecast engine with orchestrator as ConnProvider.

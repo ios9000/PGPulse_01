@@ -1,3 +1,10 @@
+## [M17 fix] — 2026-12-25 — instances added through the API are collected
+
+### Fixed
+- The server created the orchestrator without the instance store, so the 60-second hot reload never ran: an instance added, enabled, disabled or removed through the API or CSV import was saved but collection did not follow until the instance was also in the YAML file. `cmd/pgpulse-server/main.go` now passes the store. Found by the live DSN check for security fix 10.
+
+---
+
 ## [M17 security fix 7] — 2026-12-25 — audit log and recorded approvals
 
 Findings 4.1 and 4.2 of `docs/security/REVIEW-2026-11.md`, and the approval part of 2.2.
