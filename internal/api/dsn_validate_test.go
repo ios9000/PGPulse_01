@@ -35,15 +35,15 @@ func TestValidateInstanceDSN_Accepts(t *testing.T) {
 		{"url", "postgres://mon:s3cret@db1.example.com:5433/app?sslmode=require",
 			"postgres://mon:s3cret@db1.example.com:5433/app?sslmode=require", "db1.example.com", 5433},
 		{"url default port", "postgresql://mon@10.0.0.5/postgres",
-			"postgres://mon:@10.0.0.5:5432/postgres", "10.0.0.5", 5432},
+			"postgres://mon@10.0.0.5:5432/postgres?password=", "10.0.0.5", 5432},
 		{"url ipv6", "postgres://mon:pw@[::1]:5432/postgres",
 			"postgres://mon:pw@[::1]:5432/postgres", "::1", 5432},
 		{"keyword value", "host=db1 port=6432 user=mon password='a b\\'c' dbname=app sslmode=verify-full",
 			"postgres://mon:a%20b%27c@db1:6432/app?sslmode=verify-full", "db1", 6432},
 		{"keyword value spaces around equals", "host = db1 user = mon",
-			"postgres://mon:@db1:5432/", "db1", 5432},
+			"postgres://mon@db1:5432/?password=", "db1", 5432},
 		{"url query overrides", "postgres://mon@db1/app?port=7000&dbname=other",
-			"postgres://mon:@db1:7000/other", "db1", 7000},
+			"postgres://mon@db1:7000/other?password=", "db1", 7000},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

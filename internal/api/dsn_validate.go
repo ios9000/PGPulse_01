@@ -143,12 +143,18 @@ func validateInstanceDSN(raw string, allowUnixSockets bool) (validatedDSN, error
 	}
 
 	u := url.URL{Scheme: "postgres"}
-	// The password is always written, even when empty: an absent password
-	// makes the driver fall back to PGPASSWORD from the PGPulse process
-	// environment and offer it to a host the caller chose. A ~/.pgpass entry,
-	// which is matched by host, still applies to an empty password.
-	u.User = url.UserPassword(user, settings["password"])
+	u.User = url.User(user)
 	q := url.Values{}
+	if pw := settings["password"]; pw != "" {
+		u.User = url.UserPassword(user, pw)
+	} else {
+		// An absent password makes the driver fall back to PGPASSWORD from
+		// the PGPulse process environment and offer it to a host the caller
+		// chose. An explicit empty password= parameter shadows the
+		// environment (an empty "user:@" does not, as of pgx v5.13). A
+		// ~/.pgpass entry, which is matched by host, still applies.
+		q.Set("password", "")
+	}
 	if isSocket {
 		// A socket directory cannot sit in the URL authority.
 		q.Set("host", host)
@@ -172,11 +178,16 @@ func validateInstanceDSN(raw string, allowUnixSockets bool) (validatedDSN, error
 	canonical := u.String()
 
 	// Defence in depth: the driver must read the canonical form the same way.
-	cfg, err := pgx.ParseConfig(canonical)
+	cfg, err := pgx.ParseConfigWithOptions(canonical, pgx.ParseConfigOptions{
+		ParseConfigOptions: pgconn.ParseConfigOptions{
+			ConnStringAllowedKeys: []string{"host", "port", "user", "password", "dbname", "sslmode"},
+		},
+	})
 	if err != nil {
 		return validatedDSN{}, dsnErrorf("dsn could not be parsed")
 	}
-	if cfg.Host != host || int(cfg.Port) != port || len(cfg.Fallbacks) > 1 {
+	if cfg.Host != host || int(cfg.Port) != port ||
+		(settings["password"] != "" && cfg.Password != settings["password"]) {
 		return validatedDSN{}, dsnErrorf("dsn could not be parsed")
 	}
 
