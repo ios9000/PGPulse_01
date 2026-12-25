@@ -4,7 +4,7 @@
 # Example: PGPULSE_SERVER_LISTEN=:9090  PGPULSE_SERVER_LOG_LEVEL=debug
 
 server:
-  listen: ":8080"       # TCP address to listen on (host:port)
+  listen: "127.0.0.1:8080"  # loopback: plain HTTP is refused on other addresses without TLS (see pgpulse.example.yml)
   log_level: "info"     # debug | info | warn | error
   cors_enabled: false   # Enable for development with separate Vite dev server
   cors_origin: "http://localhost:5173"  # Allowed origin when CORS is enabled

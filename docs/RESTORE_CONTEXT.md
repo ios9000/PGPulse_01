@@ -12,7 +12,7 @@ This is an emergency recovery document. For full context, see:
 | Item | Value |
 |------|-------|
 | Go module | github.com/ios9000/PGPulse_01 |
-| Go version | 1.25.0 |
+| Go version | 1.26 (toolchain go1.26.12) |
 | All tests | pass |
 | golangci-lint | 0 issues |
 | TypeScript | 0 errors |

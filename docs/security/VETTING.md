@@ -78,6 +78,11 @@ links to postgresql.org and similar sites, which are rendered as links only and 
 
 ### 1.4 TLS posture
 
+- *(Addressed by security fix 12, December 2026: `server.tls_cert` and `server.tls_key` turn on an HTTPS listener
+  (TLS 1.2 or newer, HSTS). Without them the server refuses a non-loopback address unless
+  `server.allow_insecure_http` or `--insecure-http` is set. Request bodies are limited to 1 MiB, the CSV import to
+  8 MiB and 1000 rows, and `ReadHeaderTimeout`, `IdleTimeout` and `MaxHeaderBytes` are set explicitly. The agent
+  listener is unchanged.)*
 - **The server has no HTTPS listener.** It calls `httpServer.ListenAndServe()` (`main.go:644`); there is no
   `ListenAndServeTLS`, certificate setting or `tls.Config` for the listener. TLS must be terminated by a reverse proxy.
 - **The agent has no HTTPS listener** (`internal/agent/server.go:60`).
@@ -188,8 +193,13 @@ below means all four roles. The role is read from the token on each request and 
 database, so a deactivated or demoted user keeps access until the access token expires (default 24 h,
 `internal/config/load.go:279-280`).
 
-Login is rate-limited to 10 failures per 15 minutes per client IP, on `POST /auth/login` only
-(`server.go:86-89`, `:191-194`; `internal/auth/ratelimit.go:28-79`).
+Login is rate-limited on `POST /auth/login` only, by two counters over a 15-minute sliding window
+(`auth.login_rate_limit`): 10 failures per client address (per /64 for IPv6) and 50 failures per username from all
+addresses together (`internal/api/server.go`, `rateLimitMiddleware`; `internal/api/auth.go`, `handleLogin`;
+`internal/auth/ratelimit.go`). The client address is the TCP peer. `X-Forwarded-For` and `X-Real-IP` are read only
+when the peer is listed in `server.trusted_proxies`, which is empty by default (`internal/auth/clientip.go`). The
+counters live in memory, are swept of expired keys at least once a minute while in use, and track at most 20,000
+keys each; past that, new keys share one counter. They are lost on restart and are not shared between servers.
 
 ### 4.2 Auth-disabled mode
 
@@ -492,13 +502,14 @@ or `disabled`, and grant only `pg_monitor`.
 
 ### 8.1 Go (`go.mod`)
 
-Go 1.25 (`go.mod:3`). 13 direct requirements (`go.mod:5-19`), 96 indirect.
+Go 1.26 (`go.mod:3`), with the build toolchain pinned to go1.26.12 (`go.mod:5`). 13 direct requirements
+(`go.mod:7-21`), 96 indirect.
 
 | Module | Version | Used in |
 |---|---|---|
 | github.com/go-chi/chi/v5 | v5.2.5 | HTTP router (server) |
 | github.com/golang-jwt/jwt/v5 | v5.2.2 | JWT (server) |
-| github.com/jackc/pgx/v5 | v5.8.0 | PostgreSQL driver |
+| github.com/jackc/pgx/v5 | v5.13.0 | PostgreSQL driver |
 | github.com/knadh/koanf/v2 | v2.3.2 | config |
 | github.com/knadh/koanf/parsers/yaml | v1.1.0 | config |
 | github.com/knadh/koanf/providers/env | v1.1.0 | config |
@@ -520,12 +531,20 @@ reflectwalk, fsnotify, go.yaml.in/yaml/v3, x/crypto, x/sync, x/sys, x/text, gonu
 9 dependencies (@tanstack/react-query, @tanstack/react-query-devtools, echarts, echarts-for-react, lucide-react,
 react, react-dom, react-router-dom, zustand) and 17 devDependencies (build/lint tooling: vite, typescript, eslint,
 tailwindcss, postcss, autoprefixer, prettier, madge and type packages). `web/package-lock.json` is committed and
-resolves 410 packages, 23 of them non-dev. Versions in `package.json` are caret/tilde ranges; reproducible builds rely
+resolves 493 packages, 24 of them non-dev. Versions in `package.json` are caret/tilde ranges; reproducible builds rely
 on `npm ci` with the lockfile. The built `web/dist` is embedded into the Go binary (`web/embed.go:8`;
 `internal/api/static.go:14`), so Node.js and `node_modules` are build-time only. The React Query devtools are rendered
 in production builds (`web/src/main.tsx:4`, `:29`).
 
-### 8.3 Build and deploy artefacts
+### 8.3 Vulnerability scanning
+
+CI (`.github/workflows/ci.yml`) runs `govulncheck ./cmd/... ./internal/...` and, in `web/`, `npm audit --omit=dev` on
+every push and pull request to `master` and once a week. `govulncheck` fails the build on a vulnerability that PGPulse
+code can reach; `npm audit --omit=dev` fails it on any advisory against a package shipped in the UI. Both were clean
+on 2026-12-25. Not covered: frontend build and test tooling (`devDependencies`), where `npm audit` still reports five
+advisories in `vitest` and `jsdom` that need major upgrades, and the desktop build (`-tags desktop`).
+
+### 8.4 Build and deploy artefacts
 
 - `deploy/docker/Dockerfile`: builder `golang:1.23-alpine` (older than `go.mod`'s 1.25), does not build `web/dist`,
   runtime image has no `USER` line, so the process runs as root (`deploy/docker/Dockerfile:2`, `:14-22`).
@@ -567,7 +586,8 @@ document.
    listens on loopback only. See 4.2.)* **Auth off by default; auth-off means implicit `super_admin` for every caller**, on all interfaces, including
    session terminate and EXPLAIN ANALYZE (`internal/config/config.go:95`; `internal/auth/middleware.go:33-46`;
    `server.go:377-525`). Live mode cannot enable auth (`internal/config/load.go:273-275`).
-2. **No TLS on the server or agent listeners** (`main.go:644`; `internal/agent/server.go:60`).
+2. *(Server addressed by security fix 12, December 2026: optional TLS, and plain HTTP refused on a non-loopback
+   address without an explicit opt-in. See 1.4. The agent listener still has no TLS.)* **No TLS on the server or agent listeners** (`main.go:644`; `internal/agent/server.go:60`).
 3. *(Addressed in M16, December 2026: the default is now `agent`; `sql` must be set explicitly. See section 7.)* **Default `os_metrics_method: sql` needs file-read grants equivalent to reading the PostgreSQL data directory and
    key material** (section 7). The default is unchanged pending an owner decision; a startup warning is logged.
 4. **`app_admin` can get arbitrary single-statement SQL executed on monitored servers** through playbooks; unknown
@@ -581,7 +601,9 @@ document.
 10. **Plaintext DSNs (with passwords) in the `instances` table** (`internal/storage/migrations/006_instances.sql:4`).
 11. **Session audit table never written; no audit for EXPLAIN, instance CRUD or user management; access log omits
     client IP and user** (section 9).
-12. **Login rate limit trusts `X-Forwarded-For` / `X-Real-IP` from any client**, so it can be bypassed by header
+12. *(Header spoofing addressed by security fix 8, December 2026: the limit is keyed on the TCP peer unless the peer
+    is in `server.trusted_proxies`, and there is a per-username limit. See 4.1. `/auth/refresh` is still not
+    rate-limited.)* **Login rate limit trusts `X-Forwarded-For` / `X-Real-IP` from any client**, so it can be bypassed by header
     spoofing (`internal/auth/ratelimit.go:83-98`); `/auth/refresh` is not rate-limited.
 13. **Refresh endpoint does not check the token type**, and `refresh_secret` defaults to `jwt_secret`, so an access
     token is accepted as a refresh token (`internal/auth/jwt.go:125-141`; `main.go:465-467`).

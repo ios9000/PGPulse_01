@@ -196,3 +196,53 @@ func TestPGSnapshotStore_RedactStored(t *testing.T) {
 		t.Errorf("RedactStored from a new store = %d, %v; want 0, nil", n, err)
 	}
 }
+
+// Cleanup deletes snapshots older than the retention period, but never the
+// newest snapshot of an instance.
+func TestPGSnapshotStore_Cleanup(t *testing.T) {
+	pool := setupSettingsDB(t)
+	ctx := context.Background()
+	store := settings.NewPGSnapshotStore(pool)
+
+	insert := func(instance string, age time.Duration) {
+		t.Helper()
+		if _, err := pool.Exec(ctx,
+			`INSERT INTO settings_snapshots (instance_id, captured_at, trigger_type) VALUES ($1, $2, 'manual')`,
+			instance, time.Now().Add(-age)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	day := 24 * time.Hour
+	insert("active", 200*day)
+	insert("active", 100*day)
+	insert("active", 10*day)
+	insert("active", time.Hour)
+	insert("stale", 300*day)
+	insert("stale", 200*day) // newest of its instance: kept although expired
+
+	deleted, err := store.Cleanup(ctx, 90*day)
+	if err != nil {
+		t.Fatalf("Cleanup: %v", err)
+	}
+	if deleted != 3 {
+		t.Errorf("deleted = %d, want 3", deleted)
+	}
+	for instance, want := range map[string]int{"active": 2, "stale": 1} {
+		var got int
+		if err := pool.QueryRow(ctx,
+			`SELECT count(*) FROM settings_snapshots WHERE instance_id = $1`, instance).Scan(&got); err != nil {
+			t.Fatal(err)
+		}
+		if got != want {
+			t.Errorf("%s: %d snapshots left, want %d", instance, got, want)
+		}
+	}
+	latest, err := store.LatestSnapshot(ctx, "stale")
+	if err != nil || latest == nil {
+		t.Fatalf("LatestSnapshot(stale) = %v, %v; want the kept snapshot", latest, err)
+	}
+
+	if again, err := store.Cleanup(ctx, 90*day); err != nil || again != 0 {
+		t.Errorf("second Cleanup = %d, %v; want 0, nil", again, err)
+	}
+}

@@ -3,8 +3,33 @@ package config
 import (
 	"fmt"
 	"net"
+	"net/netip"
 	"strings"
 )
+
+// validateTrustedProxies checks that every server.trusted_proxies entry is an
+// IP address or a CIDR range. A range that covers every address is refused:
+// it would let any client choose the address it is rate-limited under.
+func validateTrustedProxies(entries []string) error {
+	for _, entry := range entries {
+		s := strings.TrimSpace(entry)
+		if strings.Contains(s, "/") {
+			p, err := netip.ParsePrefix(s)
+			if err != nil {
+				return fmt.Errorf("server.trusted_proxies: %q is not a valid CIDR range", entry)
+			}
+			if p.Bits() == 0 {
+				return fmt.Errorf("server.trusted_proxies: %q trusts every address, which lets any client forge "+
+					"its address; list only the addresses of your reverse proxies", entry)
+			}
+			continue
+		}
+		if _, err := netip.ParseAddr(s); err != nil {
+			return fmt.Errorf("server.trusted_proxies: %q is not a valid IP address or CIDR range", entry)
+		}
+	}
+	return nil
+}
 
 // LoadOptions carries command-line overrides that must be known before the
 // configuration is validated.
@@ -97,4 +122,26 @@ func isLoopbackHost(host string) bool {
 	}
 	ip := net.ParseIP(host)
 	return ip != nil && ip.IsLoopback()
+}
+
+// CheckTransport applies the transport policy to the address the server is
+// about to bind. Logins, bearer tokens and instance DSNs cross this listener,
+// so plain HTTP is accepted on a loopback address only. Any other address
+// needs TLS (server.tls_cert and server.tls_key), unless allowInsecureHTTP
+// says that something in front of the server terminates TLS.
+func CheckTransport(listen string, tlsEnabled, allowInsecureHTTP bool) error {
+	if tlsEnabled || allowInsecureHTTP {
+		return nil
+	}
+	host, _, err := net.SplitHostPort(listen)
+	if err != nil {
+		return fmt.Errorf("server.listen %q is not a valid host:port address: %w", listen, err)
+	}
+	if host != "" && isLoopbackHost(host) {
+		return nil
+	}
+	return fmt.Errorf(
+		"refusing to serve plain HTTP on %q: passwords, tokens and instance DSNs would cross the network unencrypted; "+
+			"set server.tls_cert and server.tls_key, listen on 127.0.0.1 or ::1, or, when a reverse proxy terminates TLS, "+
+			"set server.allow_insecure_http: true or pass --insecure-http", listen)
 }

@@ -86,12 +86,19 @@ func (s *APIServer) handleLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// Per-username limit, across all client addresses. It is applied before
+	// the lookup and to unknown names too, so a 429 says nothing about whether
+	// the account exists.
+	userKey := auth.UsernameRateKey(req.Username)
+	if s.userRateLimiter != nil && !s.userRateLimiter.Allow(userKey) {
+		writeRateLimited(w, s.userRateLimiter.RetryAfter(userKey))
+		return
+	}
+
 	user, err := s.userStore.GetByUsername(r.Context(), req.Username)
 	if err != nil {
 		if errors.Is(err, auth.ErrUserNotFound) {
-			if s.rateLimiter != nil {
-				s.rateLimiter.RecordFailure(auth.ClientIP(r))
-			}
+			s.recordLoginFailure(r, req.Username)
 			writeError(w, http.StatusUnauthorized, "UNAUTHORIZED", "invalid credentials")
 			return
 		}
@@ -100,9 +107,7 @@ func (s *APIServer) handleLogin(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if err := auth.CheckPassword(req.Password, user.PasswordHash); err != nil {
-		if s.rateLimiter != nil {
-			s.rateLimiter.RecordFailure(auth.ClientIP(r))
-		}
+		s.recordLoginFailure(r, req.Username)
 		writeError(w, http.StatusUnauthorized, "UNAUTHORIZED", "invalid credentials")
 		return
 	}
@@ -110,6 +115,13 @@ func (s *APIServer) handleLogin(w http.ResponseWriter, r *http.Request) {
 	if !user.Active {
 		writeError(w, http.StatusUnauthorized, "UNAUTHORIZED", "account deactivated")
 		return
+	}
+
+	// The right password clears the username's failures. The client address
+	// counter is kept: clearing it would let an attacker with one valid
+	// account reset it between guesses at another.
+	if s.userRateLimiter != nil {
+		s.userRateLimiter.Reset(userKey)
 	}
 
 	if err := s.userStore.UpdateLastLogin(r.Context(), user.ID); err != nil {
