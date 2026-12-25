@@ -1,3 +1,26 @@
+## [Security fix 13] — 2026-12-25 — pooled, capped API connections and a working statement timeout
+
+Fix 13 of `docs/security/REVIEW-2026-11.md` (findings 7.2 and 7.3).
+
+### Fixed
+- **API reads no longer open a connection per request.** Wait events, long transactions, locks, progress, statements, replication and logical replication are served from a per-instance pool of at most 3 connections (`application_name=pgpulse_api`), created on first use and closed after 5 idle minutes.
+- **Dedicated API connections are capped at 2 per instance.** Playbook steps, `/explain`, plan capture, settings snapshots, session cancel and terminate, the forecast queries and the per-database part of logical replication share that limit. The API can therefore hold at most 5 connections on a monitored instance, whatever the number of requests.
+- **`503 instance_busy` with `Retry-After: 1`** when a request waits 3 seconds without getting a connection. Before, each request dialled the monitored server, so concurrent requests could use up its `max_connections`.
+- **The 5-second statement timeout on dashboard reads takes effect.** It was set with `SET LOCAL` outside a transaction, which PostgreSQL ignores. It is now a startup parameter of the pooled connections, and a session-level `SET` on the per-database logical replication connections.
+
+### Changed
+- The per-database logical replication queries appear on the monitored server as `pgpulse_api`, not `pgpulse_logical_repl`.
+- A slow dashboard query on a monitored instance is now cancelled after 5 seconds and the route answers 500, where it used to run as long as the HTTP request lived.
+
+### Docs
+- README: the connections PGPulse holds per instance, and `CONNECTION LIMIT` on the monitoring role as a backstop. `docs/security/VETTING.md` describes the new connection model.
+
+### Not in this change
+- The per-user rate limit for routes that reach a monitored instance (also suggested in 7.2) is left to the rate limiter work of fix 8.
+- The collector pool default stays 5; `.claude/rules/security.md` still says 3.
+
+---
+
 ## [M16 agent default] — 2026-12-25 — the agent is the default OS metrics path
 
 ### Changed (breaking for deployments that relied on the old default)
