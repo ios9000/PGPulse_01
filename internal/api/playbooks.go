@@ -91,6 +91,7 @@ func (s *APIServer) handleCreatePlaybook(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	pb.ID = id
+	auditPlaybookDefinition(r, &pb)
 	writeJSON(w, http.StatusCreated, pb)
 }
 
@@ -119,6 +120,9 @@ func (s *APIServer) handleUpdatePlaybook(w http.ResponseWriter, r *http.Request)
 	if claims != nil {
 		pb.Author = claims.Username
 	}
+	// The update replaces the stored steps, so the audit row is the only
+	// place the new definition stays readable after the next edit.
+	auditPlaybookDefinition(r, &pb)
 	if err := s.playbookStore.Update(r.Context(), &pb); err != nil {
 		switch {
 		case errors.Is(err, playbook.ErrBuiltinReadOnly):
@@ -159,6 +163,7 @@ func (s *APIServer) handleDeletePlaybook(w http.ResponseWriter, r *http.Request)
 		writeError(w, http.StatusForbidden, "BUILTIN", "cannot delete built-in playbooks")
 		return
 	}
+	auditPlaybookDefinition(r, pb)
 	if err := s.playbookStore.Delete(r.Context(), id); err != nil {
 		s.writeInternalError(w, r, http.StatusInternalServerError, "DELETE_ERROR", "failed to delete playbook", err)
 		return
@@ -309,6 +314,9 @@ func (s *APIServer) handleStartRun(w http.ResponseWriter, r *http.Request) {
 	}
 
 	run.ID = runID
+	auditSet(r, "run_id", runID)
+	auditSet(r, "playbook_slug", pb.Slug)
+	auditSet(r, "playbook_version", pb.Version)
 	writeJSON(w, http.StatusCreated, run)
 }
 
@@ -397,8 +405,10 @@ func (s *APIServer) handleExecuteStep(w http.ResponseWriter, r *http.Request) {
 	// Find the step definition pinned to this run. The playbook's current
 	// steps are never executed.
 	var step *playbook.Step
+	var runStep playbook.RunStep
 	for i := range run.Steps {
 		if run.Steps[i].StepOrder == stepOrder {
+			runStep = run.Steps[i]
 			step = run.Steps[i].Definition
 			if step == nil {
 				writeError(w, http.StatusConflict, "RUN_NOT_PINNED",
@@ -414,6 +424,16 @@ func (s *APIServer) handleExecuteStep(w http.ResponseWriter, r *http.Request) {
 	}
 
 	claims := auth.ClaimsFromContext(r.Context())
+	username := "anonymous"
+	if claims != nil {
+		username = claims.Username
+	}
+	sqlHash := sqlSHA256(step.SQLTemplate)
+	auditSet(r, "playbook_id", run.PlaybookID)
+	auditSet(r, "playbook_version", run.PlaybookVersion)
+	auditSet(r, "instance_id", run.InstanceID)
+	auditSet(r, "safety_tier", step.SafetyTier)
+	auditSet(r, "sql_sha256", sqlHash)
 
 	// Tier-based permission check. Every tier has a case and anything else
 	// is refused: an unrecognised tier must never reach execution.
@@ -425,6 +445,7 @@ func (s *APIServer) handleExecuteStep(w http.ResponseWriter, r *http.Request) {
 		// needs instance_management as well as an explicit confirmation of
 		// the pinned SQL.
 		if claims == nil || !auth.HasPermission(auth.Role(claims.Role), auth.PermInstanceManagement) {
+			auditSet(r, "outcome", "awaiting_approval")
 			writeJSON(w, http.StatusOK, map[string]any{
 				"status":      "awaiting_approval",
 				"message":     "This step must be executed by a user with instance_management (dba or super_admin)",
@@ -432,11 +453,49 @@ func (s *APIServer) handleExecuteStep(w http.ResponseWriter, r *http.Request) {
 			})
 			return
 		}
+		// A dangerous step also needs a recorded approval of exactly this
+		// SQL from a second person. The record is what is checked here; the
+		// caller's own role is not enough.
+		if step.SafetyTier == playbook.TierDangerous {
+			approved := runStep.Status == stepStatusApproved &&
+				runStep.ApprovedBy != "" &&
+				runStep.RequestedBy != "" &&
+				runStep.ApprovedBy != runStep.RequestedBy &&
+				runStep.ApprovedSQLHash == sqlHash
+			if !approved {
+				auditSet(r, "outcome", "awaiting_approval")
+				writeJSON(w, http.StatusOK, map[string]any{
+					"status": "awaiting_approval",
+					"message": "A dangerous step needs approval from a second user with instance_management: " +
+						"request approval, then have someone else approve it",
+					"sql":          step.SQLTemplate,
+					"safety_tier":  step.SafetyTier,
+					"requested_by": runStep.RequestedBy,
+				})
+				return
+			}
+			auditSet(r, "requested_by", runStep.RequestedBy)
+			auditSet(r, "approved_by", runStep.ApprovedBy)
+		}
 		var body struct {
 			Confirmed bool `json:"confirmed"`
 		}
 		_ = json.NewDecoder(r.Body).Decode(&body)
-		if !body.Confirmed {
+		confirmed := runStep.ConfirmedBy == username && runStep.ConfirmedSQLHash == sqlHash
+		if body.Confirmed && !confirmed {
+			// Confirming in the execute call is allowed, but it is recorded
+			// like a call to /confirm before anything runs.
+			ok, err := s.playbookStore.ConfirmStep(r.Context(), runID, stepOrder, username, sqlHash)
+			if err != nil {
+				s.logger.ErrorContext(r.Context(), "failed to record step confirmation",
+					"run_id", runID, "step", stepOrder, "error", err)
+				writeError(w, http.StatusInternalServerError, "CONFIRM_ERROR", "failed to record the confirmation")
+				return
+			}
+			confirmed = ok
+		}
+		if !confirmed {
+			auditSet(r, "outcome", "awaiting_confirmation")
 			writeJSON(w, http.StatusOK, map[string]any{
 				"status":      "awaiting_confirmation",
 				"sql":         step.SQLTemplate,
@@ -444,6 +503,7 @@ func (s *APIServer) handleExecuteStep(w http.ResponseWriter, r *http.Request) {
 			})
 			return
 		}
+		auditSet(r, "confirmed_by", username)
 	case playbook.TierExternal:
 		writeJSON(w, http.StatusOK, map[string]any{
 			"status":       "manual_action",
@@ -453,12 +513,14 @@ func (s *APIServer) handleExecuteStep(w http.ResponseWriter, r *http.Request) {
 		// Mark step as completed (manual acknowledgment).
 		now := time.Now()
 		rs := &playbook.RunStep{
-			RunID:     runID,
-			StepOrder: stepOrder,
-			Status:    "completed",
+			RunID:      runID,
+			StepOrder:  stepOrder,
+			Status:     "completed",
 			ExecutedAt: &now,
+			ExecutedBy: username,
 		}
 		_ = s.playbookStore.UpdateRunStep(r.Context(), rs)
+		auditSet(r, "outcome", "manual_action")
 		return
 	default:
 		writeError(w, http.StatusConflict, "UNKNOWN_SAFETY_TIER",
@@ -470,7 +532,7 @@ func (s *APIServer) handleExecuteStep(w http.ResponseWriter, r *http.Request) {
 	locked, err := s.playbookStore.LockStepForExecution(r.Context(), runID, stepOrder)
 	if err != nil || !locked {
 		writeJSON(w, http.StatusConflict, map[string]string{
-			"error": "Step is already being executed or has completed",
+			"error": "Step is already being executed, has completed, or is waiting for approval",
 		})
 		return
 	}
@@ -489,8 +551,10 @@ func (s *APIServer) handleExecuteStep(w http.ResponseWriter, r *http.Request) {
 			Error:      statementErrorMessage(err, "step failed; see the server log"),
 			SQLExecuted: step.SQLTemplate,
 			ExecutedAt: &now,
+			ExecutedBy: username,
 		}
 		_ = s.playbookStore.UpdateRunStep(r.Context(), rs)
+		auditFail(r, "step failed: "+err.Error())
 
 		writeJSON(w, http.StatusOK, map[string]any{
 			"step_result": rs,
@@ -512,10 +576,6 @@ func (s *APIServer) handleExecuteStep(w http.ResponseWriter, r *http.Request) {
 
 	// Save step result.
 	now := time.Now()
-	username := "anonymous"
-	if claims != nil {
-		username = claims.Username
-	}
 	rs := &playbook.RunStep{
 		RunID:         runID,
 		StepOrder:     stepOrder,
@@ -526,9 +586,14 @@ func (s *APIServer) handleExecuteStep(w http.ResponseWriter, r *http.Request) {
 		ResultMessage: message,
 		ExecutedAt:    &now,
 		DurationMs:    result.Duration,
-		ConfirmedBy:   username,
+		ExecutedBy:    username,
 	}
-	_ = s.playbookStore.UpdateRunStep(r.Context(), rs)
+	if err := s.playbookStore.UpdateRunStep(r.Context(), rs); err != nil {
+		s.logger.ErrorContext(r.Context(), "failed to store step result",
+			"run_id", runID, "step", stepOrder, "error", err)
+	}
+	auditSet(r, "outcome", "executed")
+	auditSet(r, "verdict", verdict)
 
 	// Update run state.
 	run.CurrentStepOrder = nextStep
@@ -562,77 +627,197 @@ func pinnedSteps(run *playbook.Run) []playbook.Step {
 	return steps
 }
 
-// handleConfirmStep confirms a Tier 2 step (instance_management required).
+// Run step statuses used by the confirmation and approval flow.
+const (
+	stepStatusPendingApproval = "pending_approval"
+	stepStatusApproved        = "approved"
+)
+
+// loadRunStep resolves the run and the pinned step named in the URL of a
+// step action. It writes the error response and returns false when the action
+// must stop: unknown run or step, a run that is no longer in progress, or a
+// run without pinned steps.
+func (s *APIServer) loadRunStep(w http.ResponseWriter, r *http.Request) (*playbook.Run, *playbook.RunStep, bool) {
+	if s.playbookStore == nil {
+		writeError(w, http.StatusServiceUnavailable, "PLAYBOOKS_DISABLED", "playbooks not available")
+		return nil, nil, false
+	}
+	runID, err := strconv.ParseInt(chi.URLParam(r, "runId"), 10, 64)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "INVALID_ID", "invalid run ID")
+		return nil, nil, false
+	}
+	stepOrder, err := strconv.Atoi(chi.URLParam(r, "stepOrder"))
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "INVALID_STEP", "invalid step order")
+		return nil, nil, false
+	}
+	run, err := s.playbookStore.GetRun(r.Context(), runID)
+	if err != nil || run == nil {
+		writeError(w, http.StatusNotFound, "RUN_NOT_FOUND", "run not found")
+		return nil, nil, false
+	}
+	if run.Status != "in_progress" {
+		writeError(w, http.StatusConflict, "RUN_NOT_ACTIVE",
+			fmt.Sprintf("run is %s; its steps can no longer be changed", run.Status))
+		return nil, nil, false
+	}
+	for i := range run.Steps {
+		if run.Steps[i].StepOrder != stepOrder {
+			continue
+		}
+		if run.Steps[i].Definition == nil {
+			writeError(w, http.StatusConflict, "RUN_NOT_PINNED",
+				"this run was started before step pinning and cannot be executed; start a new run")
+			return nil, nil, false
+		}
+		auditSet(r, "playbook_id", run.PlaybookID)
+		auditSet(r, "playbook_version", run.PlaybookVersion)
+		auditSet(r, "instance_id", run.InstanceID)
+		auditSet(r, "safety_tier", run.Steps[i].Definition.SafetyTier)
+		auditSet(r, "sql_sha256", sqlSHA256(run.Steps[i].Definition.SQLTemplate))
+		return run, &run.Steps[i], true
+	}
+	writeError(w, http.StatusNotFound, "STEP_NOT_FOUND", "step not found")
+	return nil, nil, false
+}
+
+// handleConfirmStep records the caller's confirmation of a remediate or
+// dangerous step (instance_management required). /execute runs such a step
+// only for the user who confirmed its SQL.
 func (s *APIServer) handleConfirmStep(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, http.StatusOK, map[string]string{"status": "confirmed"})
+	run, rs, ok := s.loadRunStep(w, r)
+	if !ok {
+		return
+	}
+	tier := rs.Definition.SafetyTier
+	if tier != playbook.TierRemediate && tier != playbook.TierDangerous {
+		writeError(w, http.StatusConflict, "NOT_CONFIRMABLE",
+			fmt.Sprintf("a %s step does not take a confirmation", tier))
+		return
+	}
+	hash := sqlSHA256(rs.Definition.SQLTemplate)
+	done, err := s.playbookStore.ConfirmStep(r.Context(), run.ID, rs.StepOrder, UserFromContext(r.Context()), hash)
+	if err != nil {
+		s.logger.ErrorContext(r.Context(), "failed to record step confirmation",
+			"run_id", run.ID, "step", rs.StepOrder, "error", err)
+		writeError(w, http.StatusInternalServerError, "CONFIRM_ERROR", "failed to record the confirmation")
+		return
+	}
+	if !done {
+		writeError(w, http.StatusConflict, "STEP_NOT_PENDING",
+			fmt.Sprintf("step is %s and cannot be confirmed", rs.Status))
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"status": "confirmed", "sql_sha256": hash})
 }
 
-// handleApproveStep approves a Tier 3 step (instance_management required).
+// handleApproveStep records the caller's approval of a dangerous step
+// (instance_management required). The caller must not be the user who
+// requested the approval.
 func (s *APIServer) handleApproveStep(w http.ResponseWriter, r *http.Request) {
-	if s.playbookStore == nil {
-		writeError(w, http.StatusServiceUnavailable, "PLAYBOOKS_DISABLED", "playbooks not available")
+	run, rs, ok := s.loadRunStep(w, r)
+	if !ok {
 		return
 	}
-	runID, _ := strconv.ParseInt(chi.URLParam(r, "runId"), 10, 64)
-	stepOrder, _ := strconv.Atoi(chi.URLParam(r, "stepOrder"))
-
-	// Reset step to pending so it can be executed.
-	_ = s.playbookStore.ResetStepForRetry(r.Context(), runID, stepOrder)
-	writeJSON(w, http.StatusOK, map[string]string{"status": "approved"})
+	if rs.Definition.SafetyTier != playbook.TierDangerous {
+		writeError(w, http.StatusConflict, "NOT_APPROVABLE", "only dangerous steps take an approval")
+		return
+	}
+	approver := UserFromContext(r.Context())
+	auditSet(r, "requested_by", rs.RequestedBy)
+	if rs.Status != stepStatusPendingApproval || rs.RequestedBy == "" {
+		writeError(w, http.StatusConflict, "NO_APPROVAL_REQUEST",
+			fmt.Sprintf("step is %s; approval has to be requested first", rs.Status))
+		return
+	}
+	if rs.RequestedBy == approver {
+		writeError(w, http.StatusForbidden, "SELF_APPROVAL",
+			"the user who requested approval cannot approve the step; a second user has to")
+		return
+	}
+	hash := sqlSHA256(rs.Definition.SQLTemplate)
+	done, err := s.playbookStore.ApproveStep(r.Context(), run.ID, rs.StepOrder, approver, hash)
+	if err != nil {
+		s.logger.ErrorContext(r.Context(), "failed to record step approval",
+			"run_id", run.ID, "step", rs.StepOrder, "error", err)
+		writeError(w, http.StatusInternalServerError, "APPROVAL_ERROR", "failed to record the approval")
+		return
+	}
+	if !done {
+		// The step changed between the read above and the update.
+		writeError(w, http.StatusConflict, "NO_APPROVAL_REQUEST", "the step is no longer waiting for approval")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"status": stepStatusApproved, "sql_sha256": hash})
 }
 
-// handleRequestApproval sets a step to pending_approval (C7).
+// handleRequestApproval records the caller as the requester and sets a
+// dangerous step to pending_approval (C7).
 func (s *APIServer) handleRequestApproval(w http.ResponseWriter, r *http.Request) {
-	if s.playbookStore == nil {
-		writeError(w, http.StatusServiceUnavailable, "PLAYBOOKS_DISABLED", "playbooks not available")
+	run, rs, ok := s.loadRunStep(w, r)
+	if !ok {
 		return
 	}
-	runID, _ := strconv.ParseInt(chi.URLParam(r, "runId"), 10, 64)
-	stepOrder, _ := strconv.Atoi(chi.URLParam(r, "stepOrder"))
-
-	if err := s.playbookStore.RequestStepApproval(r.Context(), runID, stepOrder); err != nil {
-		s.writeInternalError(w, r, http.StatusInternalServerError, "APPROVAL_ERROR", "failed to request approval", err)
+	if rs.Definition.SafetyTier != playbook.TierDangerous {
+		writeError(w, http.StatusConflict, "NOT_APPROVABLE", "only dangerous steps take an approval")
+		return
+	}
+	done, err := s.playbookStore.RequestStepApproval(r.Context(), run.ID, rs.StepOrder, UserFromContext(r.Context()))
+	if err != nil {
+		s.logger.ErrorContext(r.Context(), "failed to request step approval",
+			"run_id", run.ID, "step", rs.StepOrder, "error", err)
+		writeError(w, http.StatusInternalServerError, "APPROVAL_ERROR", "failed to record the approval request")
+		return
+	}
+	if !done {
+		writeError(w, http.StatusConflict, "STEP_NOT_PENDING",
+			fmt.Sprintf("step is %s; approval can only be requested for a step that has not run", rs.Status))
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]string{
-		"status":  "pending_approval",
-		"message": "Approval requested. A DBA can approve this step from the run URL.",
+		"status":  stepStatusPendingApproval,
+		"message": "Approval requested. A second user with instance_management can approve this step from the run URL.",
 	})
 }
 
 // handleRetryStep resets a failed step for retry (C6).
 func (s *APIServer) handleRetryStep(w http.ResponseWriter, r *http.Request) {
-	if s.playbookStore == nil {
-		writeError(w, http.StatusServiceUnavailable, "PLAYBOOKS_DISABLED", "playbooks not available")
+	run, rs, ok := s.loadRunStep(w, r)
+	if !ok {
 		return
 	}
-	runID, _ := strconv.ParseInt(chi.URLParam(r, "runId"), 10, 64)
-	stepOrder, _ := strconv.Atoi(chi.URLParam(r, "stepOrder"))
-
-	if err := s.playbookStore.ResetStepForRetry(r.Context(), runID, stepOrder); err != nil {
-		s.writeInternalError(w, r, http.StatusInternalServerError, "RETRY_ERROR", "failed to reset step", err)
+	if rs.Status != "failed" {
+		writeError(w, http.StatusConflict, "STEP_NOT_FAILED",
+			fmt.Sprintf("step is %s; only a failed step can be retried", rs.Status))
+		return
+	}
+	if err := s.playbookStore.ResetStepForRetry(r.Context(), run.ID, rs.StepOrder); err != nil {
+		s.logger.ErrorContext(r.Context(), "failed to reset step", "run_id", run.ID, "step", rs.StepOrder, "error", err)
+		writeError(w, http.StatusInternalServerError, "RETRY_ERROR", "failed to reset the step")
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]string{"status": "pending"})
 }
 
-// handleSkipStep skips a step.
+// handleSkipStep skips a step that has not completed. The result of a
+// completed step is never overwritten.
 func (s *APIServer) handleSkipStep(w http.ResponseWriter, r *http.Request) {
-	if s.playbookStore == nil {
-		writeError(w, http.StatusServiceUnavailable, "PLAYBOOKS_DISABLED", "playbooks not available")
+	run, rs, ok := s.loadRunStep(w, r)
+	if !ok {
 		return
 	}
-	runID, _ := strconv.ParseInt(chi.URLParam(r, "runId"), 10, 64)
-	stepOrder, _ := strconv.Atoi(chi.URLParam(r, "stepOrder"))
-
-	now := time.Now()
-	rs := &playbook.RunStep{
-		RunID:      runID,
-		StepOrder:  stepOrder,
-		Status:     "skipped",
-		ExecutedAt: &now,
+	done, err := s.playbookStore.SkipStep(r.Context(), run.ID, rs.StepOrder, UserFromContext(r.Context()))
+	if err != nil {
+		s.logger.ErrorContext(r.Context(), "failed to skip step", "run_id", run.ID, "step", rs.StepOrder, "error", err)
+		writeError(w, http.StatusInternalServerError, "SKIP_ERROR", "failed to skip the step")
+		return
 	}
-	_ = s.playbookStore.UpdateRunStep(r.Context(), rs)
+	if !done {
+		writeError(w, http.StatusConflict, "STEP_NOT_PENDING",
+			fmt.Sprintf("step is %s and cannot be skipped", rs.Status))
+		return
+	}
 	writeJSON(w, http.StatusOK, map[string]string{"status": "skipped"})
 }
 
@@ -642,17 +827,28 @@ func (s *APIServer) handleAbandonRun(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusServiceUnavailable, "PLAYBOOKS_DISABLED", "playbooks not available")
 		return
 	}
-	runID, _ := strconv.ParseInt(chi.URLParam(r, "runId"), 10, 64)
+	runID, err := strconv.ParseInt(chi.URLParam(r, "runId"), 10, 64)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "INVALID_ID", "invalid run ID")
+		return
+	}
 
 	run, err := s.playbookStore.GetRun(r.Context(), runID)
 	if err != nil || run == nil {
 		writeError(w, http.StatusNotFound, "NOT_FOUND", "run not found")
 		return
 	}
+	auditSet(r, "playbook_id", run.PlaybookID)
+	auditSet(r, "instance_id", run.InstanceID)
+	auditSet(r, "previous_status", run.Status)
 	completedAt := time.Now()
 	run.Status = "abandoned"
 	run.CompletedAt = &completedAt
-	_ = s.playbookStore.UpdateRun(r.Context(), run)
+	if err := s.playbookStore.UpdateRun(r.Context(), run); err != nil {
+		s.logger.ErrorContext(r.Context(), "failed to abandon run", "run_id", runID, "error", err)
+		writeError(w, http.StatusInternalServerError, "ABANDON_ERROR", "failed to abandon the run")
+		return
+	}
 
 	// Implicit feedback: abandoned.
 	resolved := false
@@ -723,6 +919,25 @@ func (s *APIServer) handleListAllRuns(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"runs": runs, "total": total})
+}
+
+// auditPlaybookDefinition puts a playbook's identity and steps on the audit
+// row of the current request.
+func auditPlaybookDefinition(r *http.Request, pb *playbook.Playbook) {
+	auditSet(r, "playbook_id", pb.ID)
+	auditSet(r, "playbook_slug", pb.Slug)
+	auditSet(r, "playbook_name", pb.Name)
+	steps := make([]map[string]any, 0, len(pb.Steps))
+	for _, st := range pb.Steps {
+		steps = append(steps, map[string]any{
+			"step_order":  st.StepOrder,
+			"name":        st.Name,
+			"safety_tier": st.SafetyTier,
+			"sql":         auditTruncate(st.SQLTemplate),
+			"sql_sha256":  sqlSHA256(st.SQLTemplate),
+		})
+	}
+	auditSet(r, "steps", steps)
 }
 
 // queryInt extracts an integer query parameter with a default.

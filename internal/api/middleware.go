@@ -60,14 +60,20 @@ func loggerMiddleware(logger *slog.Logger) func(http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			start := time.Now()
 			ww := &responseWriter{ResponseWriter: w, status: http.StatusOK}
-			next.ServeHTTP(ww, r)
+			// Authentication runs further in; auditMiddleware reports the
+			// caller back through this holder.
+			ru := &requestUser{}
+			next.ServeHTTP(ww, r.WithContext(context.WithValue(r.Context(), requestUserKey, ru)))
 			reqID, _ := r.Context().Value(requestIDKey).(string)
+			username, role := ru.get()
 			logger.Info("http request",
 				"method", r.Method,
 				"path", r.URL.Path,
 				"status", ww.status,
 				"duration_ms", time.Since(start).Milliseconds(),
 				"request_id", reqID,
+				"user", username,
+				"role", role,
 			)
 		})
 	}

@@ -347,11 +347,14 @@ func (s *APIServer) handleRegister(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "INTERNAL_ERROR", "failed to hash password")
 		return
 	}
+	auditSet(r, "target_username", req.Username)
+	auditSet(r, "target_role", req.Role)
 	user, err := s.userStore.Create(r.Context(), req.Username, hash, req.Role)
 	if err != nil {
 		writeError(w, http.StatusConflict, "CONFLICT", "username already exists")
 		return
 	}
+	auditSet(r, "target_user_id", user.ID)
 	writeJSON(w, http.StatusCreated, userResponse{
 		ID:          user.ID,
 		Username:    user.Username,
@@ -379,8 +382,16 @@ func (s *APIServer) handleUpdateUser(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "BAD_REQUEST", "cannot deactivate your own account")
 		return
 	}
-	if _, ok := s.loadManageableUser(w, r, claims, id); !ok {
+	target, ok := s.loadManageableUser(w, r, claims, id)
+	if !ok {
 		return
+	}
+	auditSet(r, "previous_active", target.Active)
+	if req.Role != nil {
+		auditSet(r, "new_role", *req.Role)
+	}
+	if req.Active != nil {
+		auditSet(r, "new_active", *req.Active)
 	}
 	// Only super_admin can promote to super_admin or roles_admin.
 	if req.Role != nil {
@@ -435,6 +446,11 @@ func (s *APIServer) loadManageableUser(w http.ResponseWriter, r *http.Request, c
 		writeError(w, http.StatusInternalServerError, "INTERNAL_ERROR", "failed to fetch user")
 		return nil, false
 	}
+	// Every caller of this helper changes the account, so name it in the
+	// audit trail here.
+	auditSet(r, "target_user_id", user.ID)
+	auditSet(r, "target_username", user.Username)
+	auditSet(r, "target_role", user.Role)
 	privileged := user.Role == string(auth.RoleSuperAdmin) || user.Role == string(auth.RoleRolesAdmin)
 	if privileged && auth.Role(claims.Role) != auth.RoleSuperAdmin {
 		writeError(w, http.StatusForbidden, "FORBIDDEN", "only super_admin can change a super_admin or roles_admin account")

@@ -114,11 +114,18 @@ func (s *APIServer) handleCreateInstance(w http.ResponseWriter, r *http.Request)
 		req.MaxConns = 5
 	}
 
+	// The DSN holds a password and never goes into the audit trail.
+	auditSet(r, "instance_id", req.ID)
+	auditSet(r, "name", req.Name)
+	auditSet(r, "enabled", enabled)
+
 	dsn, err := validateInstanceDSN(req.DSN, s.serverCfg.AllowUnixSocketDSN)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, "invalid_dsn", err.Error())
 		return
 	}
+	auditSet(r, "host", dsn.Host)
+	auditSet(r, "port", dsn.Port)
 
 	rec := storage.InstanceRecord{
 		ID:       req.ID,
@@ -178,8 +185,18 @@ func (s *APIServer) handleUpdateInstance(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
+	auditSet(r, "previous_host", existing.Host)
+	auditSet(r, "previous_port", existing.Port)
+	auditSet(r, "dsn_changed", req.DSN != nil && *req.DSN != existing.DSN)
 	if req.Name != nil {
+		auditSet(r, "name", *req.Name)
 		existing.Name = *req.Name
+	}
+	if req.Enabled != nil {
+		auditSet(r, "enabled", *req.Enabled)
+	}
+	if req.MaxConns != nil {
+		auditSet(r, "max_conns", *req.MaxConns)
 	}
 	if req.DSN != nil {
 		dsn, err := validateInstanceDSN(*req.DSN, s.serverCfg.AllowUnixSocketDSN)
@@ -188,6 +205,8 @@ func (s *APIServer) handleUpdateInstance(w http.ResponseWriter, r *http.Request)
 			return
 		}
 		existing.DSN, existing.Host, existing.Port = dsn.DSN, dsn.Host, dsn.Port
+		auditSet(r, "host", existing.Host)
+		auditSet(r, "port", existing.Port)
 	}
 	if req.Enabled != nil {
 		existing.Enabled = *req.Enabled
@@ -245,6 +264,11 @@ func (s *APIServer) handleBulkImport(w http.ResponseWriter, r *http.Request) {
 
 	var imported, skipped int
 	var errors []string
+	var importedIDs []string
+	defer func() {
+		auditSet(r, "imported_ids", importedIDs)
+		auditSet(r, "skipped", skipped)
+	}()
 
 	// Read the whole file before creating anything, so a file over the row
 	// cap or the body limit imports nothing.
@@ -340,6 +364,7 @@ func (s *APIServer) handleBulkImport(w http.ResponseWriter, r *http.Request) {
 		}
 
 		imported++
+		importedIDs = append(importedIDs, id)
 	}
 
 	writeJSON(w, http.StatusOK, Envelope{
@@ -369,6 +394,8 @@ func (s *APIServer) handleTestConnection(w http.ResponseWriter, r *http.Request)
 			return
 		}
 		dsn = valid.DSN
+		auditSet(r, "host", valid.Host)
+		auditSet(r, "port", valid.Port)
 	} else {
 		id := chi.URLParam(r, "id")
 		if id == "" || s.instanceStore == nil {
@@ -381,6 +408,9 @@ func (s *APIServer) handleTestConnection(w http.ResponseWriter, r *http.Request)
 			return
 		}
 		dsn = inst.DSN
+		auditSet(r, "instance_id", id)
+		auditSet(r, "host", inst.Host)
+		auditSet(r, "port", inst.Port)
 	}
 
 	testCtx, cancel := context.WithTimeout(r.Context(), 5*time.Second)

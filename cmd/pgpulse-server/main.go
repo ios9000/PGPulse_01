@@ -20,6 +20,7 @@ import (
 	"github.com/ios9000/PGPulse_01/internal/alert"
 	"github.com/ios9000/PGPulse_01/internal/alert/notifier"
 	"github.com/ios9000/PGPulse_01/internal/api"
+	"github.com/ios9000/PGPulse_01/internal/audit"
 	"github.com/ios9000/PGPulse_01/internal/auth"
 	"github.com/ios9000/PGPulse_01/internal/collector"
 	"github.com/ios9000/PGPulse_01/internal/config"
@@ -538,6 +539,7 @@ func main() {
 			apiServer := api.New(cfg, store, pinger, jwtSvc, userStore, logger,
 				alertRuleStore, alertHistoryStore, apiEvaluator, notifierRegistry, instanceStore,
 				false, 0, auth.AuthEnabled)
+			apiServer.SetAuditStore(audit.NewPGStore(pgPool))
 			apiServer.SetPlanStore(planStore)
 			apiServer.SetSnapshotStore(snapshotStore)
 			apiServer.SetRemediation(remEngine, remStore, remMetricSource)
@@ -554,6 +556,7 @@ func main() {
 		apiServer := api.New(cfg, store, pinger, nil, nil, logger,
 			alertRuleStore, alertHistoryStore, apiEvaluator, notifierRegistry, instanceStore,
 			false, 0, authMode)
+		apiServer.SetAuditStore(audit.NewPGStore(pgPool))
 		apiServer.SetPlanStore(planStore)
 		apiServer.SetSnapshotStore(snapshotStore)
 		apiServer.SetRemediation(remEngine, remStore, remMetricSource)

@@ -92,7 +92,21 @@ type RunStep struct {
 	Error         string          `json:"error,omitempty"`
 	ExecutedAt    *time.Time      `json:"executed_at,omitempty"`
 	DurationMs    int             `json:"duration_ms,omitempty"`
-	ConfirmedBy   string          `json:"confirmed_by,omitempty"`
+	// ExecutedBy is who ran, skipped or acknowledged the step.
+	ExecutedBy string `json:"executed_by,omitempty"`
+	// ConfirmedBy, ConfirmedAt and ConfirmedSQLHash record the explicit
+	// confirmation that a remediate or dangerous step needs before it runs.
+	ConfirmedBy      string     `json:"confirmed_by,omitempty"`
+	ConfirmedAt      *time.Time `json:"confirmed_at,omitempty"`
+	ConfirmedSQLHash string     `json:"confirmed_sql_hash,omitempty"`
+	// RequestedBy/At and ApprovedBy/At/SQLHash record the second-person
+	// approval that a dangerous step needs. The approver is never the
+	// requester.
+	RequestedBy     string     `json:"requested_by,omitempty"`
+	RequestedAt     *time.Time `json:"requested_at,omitempty"`
+	ApprovedBy      string     `json:"approved_by,omitempty"`
+	ApprovedAt      *time.Time `json:"approved_at,omitempty"`
+	ApprovedSQLHash string     `json:"approved_sql_hash,omitempty"`
 	// Definition is the step as it was when the run started. Execution uses
 	// it instead of the playbook's current steps. Nil for runs that predate
 	// step pinning.

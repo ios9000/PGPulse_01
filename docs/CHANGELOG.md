@@ -1,3 +1,33 @@
+## [M17 security fix 7] — 2026-12-25 — audit log and recorded approvals
+
+Findings 4.1 and 4.2 of `docs/security/REVIEW-2026-11.md`, and the approval part of 2.2.
+
+### Added
+- **Audit log.** Every state-changing API request (anything but `GET`) is recorded in the new `audit_log` table: who (user ID, username, role), from which address, which route and path, and the outcome. One row is written before the handler runs and one after it. If the first row cannot be written the request is refused with `503 AUDIT_UNAVAILABLE`, so nothing changes without a record. Requests refused for lack of permission are recorded as `denied`.
+- Handlers add what the route alone does not say: the session a cancel or terminate is aimed at (user, application, client address, query), the statement sent to `/explain` and to plan capture, the steps of a created or updated playbook, the tier and SQL hash of an executed step with who requested, approved and confirmed it, the account a user change is aimed at, and the host and port of a created or changed instance. Passwords and DSNs are never recorded.
+- `GET /api/v1/audit-log` returns the log, newest first, for `super_admin` only. Filters: `username`, `action`, `instance_id`, `request_id`, `phase`, `result`, `from`, `to`; `limit` is capped at 500.
+- The table is append-only: a trigger refuses `UPDATE`, `DELETE` and `TRUNCATE`, and no retention job touches it. It grows by two rows per state-changing request.
+- The request log line now carries `user` and `role`.
+
+### Changed (breaking for API clients that run playbook steps or kill sessions)
+- **A dangerous playbook step needs a recorded approval from a second user.** `/request-approval` records the requester, `/approve` records the approver and a hash of the step's SQL, and refuses the requester with `403 SELF_APPROVAL`. `/execute` runs a dangerous step only when that record exists for the SQL pinned to the run. Before, such a step ran for any caller with `instance_management`, and `/approve` did nothing. A retry of a failed step needs a new approval.
+- With one administrator, or with authentication off (every caller is the same user), dangerous steps can no longer run.
+- `/confirm` is no longer a no-op: it records who confirmed the step's SQL, and `/execute` accepts that confirmation only from the same user. Sending `{"confirmed": true}` to `/execute` still works and is recorded the same way.
+- `/request-approval`, `/approve`, `/confirm`, `/skip` and `/retry` answer `404` for an unknown run or step and `409` when the step is not in a state the action applies to. `/skip` no longer overwrites the result of a completed step.
+- Run steps report `executed_by`. `confirmed_by` is set only when someone confirmed; migration 030 moves the old values, which held the executor, to `executed_by`.
+- **Session cancel and terminate** refuse sessions that are not client backends (for example a walsender) and PGPulse's own connections (`application_name` starting with `pgpulse_`), unless a `super_admin` sends `{"force": true}`. Superuser sessions stay refused in every case. An optional `reason` in the body is kept in the audit log.
+- Session cancel and terminate return errors as errors: `404` when the PID is not found, `502` when the lookup or the signal fails (`permission_denied` when the monitoring role may not signal the session). Before, all of these were `200` with `success: false`.
+
+### Migration
+- `030_audit_log.sql` creates `audit_log`, adds the approval and confirmation columns to `playbook_run_steps`, and drops `session_audit_log`, which no code ever wrote to. The number was reserved for this change while others are developed in parallel, so some numbers between 022 and 030 may stay unused. Each migration is applied by name when it is missing, so a gap, or a lower number that arrives later, is harmless.
+
+### Not covered
+- `/auth/login` and `/auth/refresh` are not in the audit log (they run before a user is known).
+- In live mode and log-only mode there is no database: audit entries go to the server log, and `/audit-log` answers `503`.
+- The playbook run wizard in the web UI does not show the new approval state or offer a `reason` field for session actions.
+
+---
+
 ## [M17 security fix 9] — 2026-12-25 — sign-in tokens can be revoked
 
 Fix 9 of `docs/security/REVIEW-2026-11.md` (finding 1.4).

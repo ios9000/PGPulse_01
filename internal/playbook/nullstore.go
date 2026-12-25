@@ -48,8 +48,20 @@ func (n *NullPlaybookStore) LockStepForExecution(_ context.Context, _ int64, _ i
 	return true, nil
 }
 func (n *NullPlaybookStore) ResetStepForRetry(_ context.Context, _ int64, _ int) error { return nil }
-func (n *NullPlaybookStore) RequestStepApproval(_ context.Context, _ int64, _ int) error {
-	return nil
+func (n *NullPlaybookStore) SkipStep(_ context.Context, _ int64, _ int, _ string) (bool, error) {
+	return true, nil
+}
+func (n *NullPlaybookStore) ConfirmStep(_ context.Context, _ int64, _ int, _, _ string) (bool, error) {
+	return true, nil
+}
+func (n *NullPlaybookStore) RequestStepApproval(_ context.Context, _ int64, _ int, _ string) (bool, error) {
+	return true, nil
+}
+
+// ApproveStep reports false: a store that keeps nothing cannot hold an
+// approval record, so nothing is ever approved through it.
+func (n *NullPlaybookStore) ApproveStep(_ context.Context, _ int64, _ int, _, _ string) (bool, error) {
+	return false, nil
 }
 func (n *NullPlaybookStore) SeedBuiltins(_ context.Context, _ []Playbook) error { return nil }
 func (n *NullPlaybookStore) UpdateFeedback(_ context.Context, _ int64, _, _ *bool, _ string) error {
