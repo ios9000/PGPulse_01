@@ -103,6 +103,10 @@ func validate(cfg *Config) error {
 		cfg.Storage.RetentionDays = 30
 	}
 
+	if err := validateTrustedProxies(cfg.Server.TrustedProxies); err != nil {
+		return err
+	}
+
 	if err := cfg.ValidateOSMetrics(); err != nil {
 		return err
 	}
@@ -329,6 +333,17 @@ func validateAuth(cfg *Config) error {
 	if cfg.Auth.RefreshTokenTTL == 0 {
 		cfg.Auth.RefreshTokenTTL = 7 * 24 * time.Hour
 	}
+	rl := cfg.Auth.LoginRateLimit
+	if rl.PerIP < 0 {
+		return fmt.Errorf("auth.login_rate_limit.per_ip must be at least 1 (got %d)", rl.PerIP)
+	}
+	if rl.PerUsername < -1 {
+		return fmt.Errorf("auth.login_rate_limit.per_username must be at least 1, or -1 to turn it off (got %d)", rl.PerUsername)
+	}
+	if rl.Window < 0 {
+		return fmt.Errorf("auth.login_rate_limit.window must not be negative (got %s)", rl.Window)
+	}
+	cfg.Auth.LoginRateLimit = rl.WithDefaults()
 	if cfg.Auth.BcryptCost == 0 {
 		cfg.Auth.BcryptCost = 12
 	}

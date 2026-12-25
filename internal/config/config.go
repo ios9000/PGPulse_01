@@ -100,6 +100,36 @@ type AuthConfig struct {
 	RefreshTokenTTL time.Duration       `koanf:"refresh_token_ttl"` // default 168h (7d)
 	BcryptCost      int                 `koanf:"bcrypt_cost"`       // default 12
 	InitialAdmin    *InitialAdminConfig `koanf:"initial_admin"`
+	LoginRateLimit  LoginRateLimitConfig `koanf:"login_rate_limit"`
+}
+
+// LoginRateLimitConfig bounds failed logins on POST /auth/login. A client or
+// username that reaches its limit gets 429 until its oldest failure leaves the
+// window.
+type LoginRateLimitConfig struct {
+	// PerIP is the number of failed logins allowed per client address
+	// (per /64 for IPv6) in Window. Default 10.
+	PerIP int `koanf:"per_ip"`
+	// PerUsername is the number of failed logins allowed per username, from
+	// all addresses together, in Window. Default 50; -1 turns the
+	// per-username limit off.
+	PerUsername int `koanf:"per_username"`
+	// Window is the sliding window. Default 15m.
+	Window time.Duration `koanf:"window"`
+}
+
+// WithDefaults returns c with unset fields replaced by their defaults.
+func (c LoginRateLimitConfig) WithDefaults() LoginRateLimitConfig {
+	if c.PerIP == 0 {
+		c.PerIP = 10
+	}
+	if c.PerUsername == 0 {
+		c.PerUsername = 50
+	}
+	if c.Window == 0 {
+		c.Window = 15 * time.Minute
+	}
+	return c
 }
 
 // InitialAdminConfig holds credentials for the first admin user seeded on startup.
@@ -115,6 +145,10 @@ type ServerConfig struct {
 	LogLevel        string        `koanf:"log_level"`
 	CORSEnabled     bool          `koanf:"cors_enabled"`
 	CORSOrigin      string        `koanf:"cors_origin"`
+	// TrustedProxies lists the IP addresses and CIDR ranges of reverse proxies
+	// whose X-Forwarded-For / X-Real-IP headers are believed. Empty (the
+	// default) means the headers are ignored and the TCP peer is the client.
+	TrustedProxies  []string      `koanf:"trusted_proxies"`
 	ReadTimeout     time.Duration `koanf:"read_timeout"`
 	WriteTimeout    time.Duration `koanf:"write_timeout"`
 	ShutdownTimeout time.Duration `koanf:"shutdown_timeout"`

@@ -1,3 +1,24 @@
+## [Security fix 8] — 2026-12-25 — login rate limiter keyed on the real peer address
+
+Fix 8 of `docs/security/REVIEW-2026-11.md` (finding 1.3).
+
+### Changed (breaking for deployments behind a reverse proxy)
+- **The login rate limit no longer believes `X-Forwarded-For` or `X-Real-IP` from any client.** The client address is the TCP peer unless the peer is listed in the new `server.trusted_proxies` (IP addresses or CIDR ranges, empty by default). A deployment behind nginx, HAProxy or a load balancer must list the proxy there; until it does, all users share the proxy's address and one limit of 10 failed logins per 15 minutes. The server logs one warning when a login arrives with forwarding headers and the list is empty.
+- For a trusted proxy, `X-Forwarded-For` is read from the right and the first address that is not a trusted proxy is the client, so entries a client adds itself are ignored. A range that trusts every address (`0.0.0.0/0`, `::/0`) and entries that are not IP addresses stop the server at startup.
+- IPv6 clients are limited per /64, not per address.
+
+### Added
+- **Per-username limit:** 50 failed logins per username in the window, counted across all addresses, applied to unknown usernames too. A correct login clears it. While a username is limited, the right password is refused as well, so a distributed attacker can lock an account out for the window; `auth.login_rate_limit.per_username: -1` turns the limit off.
+- `auth.login_rate_limit` (`per_ip`, `per_username`, `window`), defaults 10, 50 and 15m.
+
+### Fixed
+- **Limiter memory is bounded.** Expired keys are swept at least once a minute while the limiter is in use, a key holds at most as many timestamps as its limit, and each limiter tracks at most 20,000 keys; beyond that, new keys share one counter instead of growing the table or pushing out existing counters.
+
+### Not changed
+- `/auth/refresh` is not rate-limited. Counters are in memory: they reset on restart and are not shared between servers.
+
+---
+
 ## [M16 agent default] — 2026-12-25 — the agent is the default OS metrics path
 
 ### Changed (breaking for deployments that relied on the old default)
