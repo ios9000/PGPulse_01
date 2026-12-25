@@ -161,6 +161,10 @@ func (s *APIServer) handleManualCapture(w http.ResponseWriter, r *http.Request) 
 
 	conn, err := s.connProvider.ConnFor(r.Context(), instanceID)
 	if err != nil {
+		if isInstanceBusy(err) {
+			writeInstanceBusy(w)
+			return
+		}
 		s.logger.ErrorContext(r.Context(), "failed to get connection for manual capture",
 			"instance_id", instanceID, "error", err)
 		writeError(w, http.StatusInternalServerError, "internal", "failed to connect to instance")
