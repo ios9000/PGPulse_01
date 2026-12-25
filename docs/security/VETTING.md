@@ -193,8 +193,13 @@ below means all four roles. The role is read from the token on each request and 
 database, so a deactivated or demoted user keeps access until the access token expires (default 24 h,
 `internal/config/load.go:279-280`).
 
-Login is rate-limited to 10 failures per 15 minutes per client IP, on `POST /auth/login` only
-(`server.go:86-89`, `:191-194`; `internal/auth/ratelimit.go:28-79`).
+Login is rate-limited on `POST /auth/login` only, by two counters over a 15-minute sliding window
+(`auth.login_rate_limit`): 10 failures per client address (per /64 for IPv6) and 50 failures per username from all
+addresses together (`internal/api/server.go`, `rateLimitMiddleware`; `internal/api/auth.go`, `handleLogin`;
+`internal/auth/ratelimit.go`). The client address is the TCP peer. `X-Forwarded-For` and `X-Real-IP` are read only
+when the peer is listed in `server.trusted_proxies`, which is empty by default (`internal/auth/clientip.go`). The
+counters live in memory, are swept of expired keys at least once a minute while in use, and track at most 20,000
+keys each; past that, new keys share one counter. They are lost on restart and are not shared between servers.
 
 ### 4.2 Auth-disabled mode
 
@@ -596,7 +601,9 @@ document.
 10. **Plaintext DSNs (with passwords) in the `instances` table** (`internal/storage/migrations/006_instances.sql:4`).
 11. **Session audit table never written; no audit for EXPLAIN, instance CRUD or user management; access log omits
     client IP and user** (section 9).
-12. **Login rate limit trusts `X-Forwarded-For` / `X-Real-IP` from any client**, so it can be bypassed by header
+12. *(Header spoofing addressed by security fix 8, December 2026: the limit is keyed on the TCP peer unless the peer
+    is in `server.trusted_proxies`, and there is a per-username limit. See 4.1. `/auth/refresh` is still not
+    rate-limited.)* **Login rate limit trusts `X-Forwarded-For` / `X-Real-IP` from any client**, so it can be bypassed by header
     spoofing (`internal/auth/ratelimit.go:83-98`); `/auth/refresh` is not rate-limited.
 13. **Refresh endpoint does not check the token type**, and `refresh_secret` defaults to `jwt_secret`, so an access
     token is accepted as a refresh token (`internal/auth/jwt.go:125-141`; `main.go:465-467`).

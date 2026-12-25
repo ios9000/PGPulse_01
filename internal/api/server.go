@@ -4,7 +4,9 @@ import (
 	"context"
 	"log/slog"
 	"net/http"
+	"net/netip"
 	"strconv"
+	"sync"
 	"time"
 
 	"github.com/go-chi/chi/v5"
@@ -40,7 +42,10 @@ type APIServer struct {
 	authCfg           config.AuthConfig
 	jwtService        *auth.JWTService         // nil when auth disabled
 	userStore         auth.UserStore            // nil when auth disabled
-	rateLimiter       *auth.RateLimiter         // nil when auth disabled
+	rateLimiter       *auth.RateLimiter         // per client address; nil when auth disabled
+	userRateLimiter   *auth.RateLimiter         // per username; nil when auth disabled or the limit is off
+	trustedProxies    []netip.Prefix            // proxies whose forwarding headers are believed
+	proxyHintOnce     sync.Once                 // logs the trusted_proxies hint at most once
 	logger            *slog.Logger
 	startTime         time.Time
 	pool              Pinger                    // nil when using LogStore
@@ -83,9 +88,22 @@ func New(cfg config.Config, store collector.MetricStore, pool Pinger,
 	instanceStore storage.InstanceStore,
 	liveMode bool, memoryRetention time.Duration, authMode auth.AuthMode,
 ) *APIServer {
-	var rl *auth.RateLimiter
+	var rl, userRL *auth.RateLimiter
 	if cfg.Auth.Enabled && authMode == auth.AuthEnabled {
-		rl = auth.NewRateLimiter(10, 15*time.Minute)
+		limits := cfg.Auth.LoginRateLimit.WithDefaults()
+		rl = auth.NewRateLimiter(limits.PerIP, limits.Window)
+		if limits.PerUsername > 0 {
+			userRL = auth.NewRateLimiter(limits.PerUsername, limits.Window)
+		}
+	}
+	// config.Load has validated the list. If a config built in code still
+	// fails to parse, no proxy is trusted, which is the safe direction.
+	trustedProxies, err := auth.ParseTrustedProxies(cfg.Server.TrustedProxies)
+	if err != nil {
+		if logger != nil {
+			logger.Warn("ignoring server.trusted_proxies", "err", err)
+		}
+		trustedProxies = nil
 	}
 	return &APIServer{
 		store:             store,
@@ -95,6 +113,8 @@ func New(cfg config.Config, store collector.MetricStore, pool Pinger,
 		jwtService:        jwtSvc,
 		userStore:         userStore,
 		rateLimiter:       rl,
+		userRateLimiter:   userRL,
+		trustedProxies:    trustedProxies,
 		logger:            logger,
 		startTime:         time.Now(),
 		pool:              pool,
@@ -536,7 +556,9 @@ func (s *APIServer) Routes() http.Handler {
 	return r
 }
 
-// rateLimitMiddleware checks per-IP rate limits before the login handler.
+// rateLimitMiddleware checks the per-client-address limit before the login
+// handler. The per-username limit is checked in handleLogin, once the body
+// has been read.
 func (s *APIServer) rateLimitMiddleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if s.rateLimiter == nil {
@@ -544,16 +566,57 @@ func (s *APIServer) rateLimitMiddleware(next http.Handler) http.Handler {
 			return
 		}
 
-		ip := auth.ClientIP(r)
-		if !s.rateLimiter.Allow(ip) {
-			retryAfter := s.rateLimiter.RetryAfter(ip)
-			w.Header().Set("Retry-After", strconv.Itoa(retryAfter))
-			writeError(w, http.StatusTooManyRequests, "RATE_LIMITED", "too many login attempts")
+		s.hintUntrustedProxy(r)
+		key := s.loginIPKey(r)
+		if !s.rateLimiter.Allow(key) {
+			writeRateLimited(w, s.rateLimiter.RetryAfter(key))
 			return
 		}
 
 		next.ServeHTTP(w, r)
 	})
+}
+
+// loginIPKey returns the rate-limit key for the client that sent r.
+func (s *APIServer) loginIPKey(r *http.Request) string {
+	return auth.IPRateKey(auth.ClientIP(r, s.trustedProxies))
+}
+
+// hintUntrustedProxy logs, once per process, that a login carried forwarding
+// headers from a peer that is not a trusted proxy. Behind a reverse proxy that
+// is not listed, every user shares the proxy's address and its login limit.
+func (s *APIServer) hintUntrustedProxy(r *http.Request) {
+	if s.logger == nil || len(s.trustedProxies) > 0 {
+		return
+	}
+	if r.Header.Get("X-Forwarded-For") == "" && r.Header.Get("X-Real-IP") == "" {
+		return
+	}
+	s.proxyHintOnce.Do(func() {
+		s.logger.Warn("login request carries X-Forwarded-For or X-Real-IP, which is ignored because "+
+			"server.trusted_proxies is empty; if PGPulse runs behind a reverse proxy, list the proxy's address "+
+			"there, otherwise all users share one login rate limit",
+			"peer", r.RemoteAddr)
+	})
+}
+
+// recordLoginFailure counts a failed login against the client address and
+// against the username that was tried.
+func (s *APIServer) recordLoginFailure(r *http.Request, username string) {
+	if s.rateLimiter != nil {
+		s.rateLimiter.RecordFailure(s.loginIPKey(r))
+	}
+	if s.userRateLimiter != nil {
+		s.userRateLimiter.RecordFailure(auth.UsernameRateKey(username))
+	}
+}
+
+func writeRateLimited(w http.ResponseWriter, retryAfter int) {
+	if retryAfter < 1 {
+		retryAfter = 1
+	}
+	w.Header().Set("Retry-After", strconv.Itoa(retryAfter))
+	writeError(w, http.StatusTooManyRequests, "RATE_LIMITED", "too many login attempts")
 }
 
 // handleSystemMode returns the current operating mode (live or persistent).

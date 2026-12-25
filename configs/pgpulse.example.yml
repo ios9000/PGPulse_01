@@ -8,6 +8,12 @@ server:
   log_level: "info"     # debug | info | warn | error
   cors_enabled: false   # Enable for development with separate Vite dev server
   cors_origin: "http://localhost:5173"  # Allowed origin when CORS is enabled
+  # Reverse proxies (IP addresses or CIDR ranges) whose X-Forwarded-For / X-Real-IP
+  # headers are believed when working out a client's address for the login rate
+  # limit. Leave empty when clients connect directly: the headers are then ignored.
+  # Behind nginx, HAProxy or a load balancer, list its address here, otherwise all
+  # users share the proxy's address and one login limit.
+  trusted_proxies: []   # e.g. ["127.0.0.1", "10.0.0.0/24"]
   # Plain HTTP is served on a loopback address only. For any other address set
   # the certificate and key below, or, when a reverse proxy terminates TLS in
   # front of PGPulse, set allow_insecure_http: true (or pass --insecure-http).
@@ -43,6 +49,10 @@ auth:
   access_token_ttl: 24h
   refresh_token_ttl: 168h   # 7 days
   bcrypt_cost: 12
+  login_rate_limit:
+    per_ip: 10        # failed logins per client address (per /64 for IPv6) in the window
+    per_username: 50  # failed logins per username from all addresses together; -1 turns this limit off
+    window: 15m
   initial_admin:
     username: "admin"
     password: ""  # REQUIRED for the first start; hashed on startup. Remove once the admin exists.

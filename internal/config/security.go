@@ -3,8 +3,33 @@ package config
 import (
 	"fmt"
 	"net"
+	"net/netip"
 	"strings"
 )
+
+// validateTrustedProxies checks that every server.trusted_proxies entry is an
+// IP address or a CIDR range. A range that covers every address is refused:
+// it would let any client choose the address it is rate-limited under.
+func validateTrustedProxies(entries []string) error {
+	for _, entry := range entries {
+		s := strings.TrimSpace(entry)
+		if strings.Contains(s, "/") {
+			p, err := netip.ParsePrefix(s)
+			if err != nil {
+				return fmt.Errorf("server.trusted_proxies: %q is not a valid CIDR range", entry)
+			}
+			if p.Bits() == 0 {
+				return fmt.Errorf("server.trusted_proxies: %q trusts every address, which lets any client forge "+
+					"its address; list only the addresses of your reverse proxies", entry)
+			}
+			continue
+		}
+		if _, err := netip.ParseAddr(s); err != nil {
+			return fmt.Errorf("server.trusted_proxies: %q is not a valid IP address or CIDR range", entry)
+		}
+	}
+	return nil
+}
 
 // LoadOptions carries command-line overrides that must be known before the
 // configuration is validated.
