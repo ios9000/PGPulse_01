@@ -1,6 +1,6 @@
 # PGPulse — Roadmap
 
-**Last updated:** 2026-12-24
+**Last updated:** 2026-12-25
 
 **Direction (since M16):** PGPulse is a fleet incident-intelligence system with cross-tier root cause analysis. Its product form is a DBA agent system: PGPulse is the evidence layer, DBPortal is the execution layer with human approval. M16–M19 below are the milestones of that direction; the PGAM-era milestones remain for history only.
 
@@ -36,8 +36,8 @@
 | M14_04 | Guided Remediation Playbooks | ✅ Done | 2026-03-25 |
 | M15_01 | Maintenance Forecasting (ETA + Need) | ✅ Done | 2026-03-28 |
 | M15_02 | Window Feasibility + Full UI + Integrations | ⛔ Superseded by M18 | — |
-| M16 | Cut the anchor | 🔶 In Progress | — |
-| M17 | Cluster model + cross-tier RCA | 🔲 Next (specs drafted) | — |
+| M16 | Cut the anchor | ✅ Done | 2026-12-25 |
+| M17 | Cluster model + cross-tier RCA | 🔶 In Progress (hardening and specs) | — |
 | M18 | Operation forecasting | 📝 Outline — confirmed at M17 exit | — |
 | M19 | Agent loop | 📝 Outline — confirmed at M17 exit | — |
 
@@ -57,7 +57,7 @@ These were carried over from the original PGAM feature list and are no longer mi
 
 Remove the PGAM lineage from the project so that nothing downstream inherits it, put the collector and metric foundations in a state M17 can build on, and close the security and deployment gaps that would otherwise be inherited by M17.
 
-Status as of 2026-12-24:
+Completed 2026-12-25 (last item: agent as default OS path, PR 25).
 
 | Item | Scope | Status |
 |---|---|---|
@@ -74,7 +74,7 @@ Status as of 2026-12-24:
 | Deployment defects | `deploy/docker` builder image on Go 1.23 while `go.mod` needs 1.25, no frontend stage, no config mounted; `deploy/demo/provision.sh` writes `auth.seed_admin` while the server reads `auth.initial_admin` | ✅ Done — Docker quick start verified end to end; demo fix verified against the config loader, not yet on a fresh VM |
 | Metric retention | `storage.retention_days` was parsed but never applied, so stored metrics were never deleted. A retention worker in `internal/storage` now deletes metric data older than the setting, at startup and then hourly: whole chunks are dropped on a TimescaleDB hypertable, rows are deleted in batches on plain PostgreSQL. A negative value keeps everything | ✅ Done |
 
-All M16 items are done.
+All M16 items are done. Two checks from the exit criteria were not run in the repository and are carried into M17 as verification tasks: the demo provisioning fix has not been run on a fresh VM, and the agent OS metrics path has unit tests only and has not been exercised against a live server with an agent.
 
 ### Security fixes, first group
 
@@ -107,6 +107,8 @@ The cluster, not the instance, becomes the entity PGPulse reasons about, and RCA
 | Security fixes, second group | Fixes 7–13 of `docs/security/REVIEW-2026-11.md`: one audit table written by every state-changing handler with real approval records, rate limiter keyed on the peer address, token versioning and refresh rotation, DSN validation, dependency upgrades with `govulncheck` and `npm audit` in CI, body-size limits and optional TLS, pooled API read connections with an effective statement timeout |
 
 Specs: `docs/specs/tier-adapter.md`, `docs/specs/app-attribution.md`, `docs/specs/patroni-adapter.md` (drafts, 2026-11-04).
+
+Starting plan (approved 2026-12-25, with five design decisions locked in its section 4.3): [iterations/M17_00_12252026_starting-plan/M17_00_plan.md](iterations/M17_00_12252026_starting-plan/M17_00_plan.md).
 
 Exit criteria: one cross-tier incident reproduced on the demo kit is traced to a cause outside PostgreSQL and exported; every state-changing API call leaves an audit record.
 
