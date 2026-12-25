@@ -14,6 +14,19 @@ server:
   # Behind nginx, HAProxy or a load balancer, list its address here, otherwise all
   # users share the proxy's address and one login limit.
   trusted_proxies: []   # e.g. ["127.0.0.1", "10.0.0.0/24"]
+  # Plain HTTP is served on a loopback address only. For any other address set
+  # the certificate and key below, or, when a reverse proxy terminates TLS in
+  # front of PGPulse, set allow_insecure_http: true (or pass --insecure-http).
+  # tls_cert: "/etc/pgpulse/tls.crt"   # PEM certificate (chain); HTTPS only when both are set
+  # tls_key: "/etc/pgpulse/tls.key"    # PEM private key; restart the server after renewing
+  # allow_insecure_http: false
+  # Timeouts and size limits (the values shown are the defaults).
+  # read_header_timeout: 10s
+  # idle_timeout: 120s
+  # max_header_bytes: 65536
+  # max_body_bytes: 1048576              # largest request body, 1 MiB
+  # bulk_import_max_body_bytes: 8388608  # CSV instance import, 8 MiB
+  # bulk_import_max_rows: 1000           # CSV instance import, rows per request
 
 # PGPulse metadata storage — where PGPulse persists collected metrics.
 # Must be a PostgreSQL database (with TimescaleDB extension for hypertables).

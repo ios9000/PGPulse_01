@@ -5,6 +5,14 @@ on:
     branches: [main, master]
   pull_request:
     branches: [main, master]
+  # New advisories are published without any push here, so the dependency
+  # scans also run on a schedule.
+  schedule:
+    - cron: "41 4 * * 1" # Mondays 04:41 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: read
 
 jobs:
   build:
@@ -47,6 +55,35 @@ jobs:
           go build ./cmd/pgpulse-server/
           go build ./cmd/pgpulse-agent/
 
+  # Fails on a known vulnerability that PGPulse code can reach (govulncheck
+  # exits 3 for those only; imported-but-uncalled ones are listed, not failed).
+  # A finding in the standard library means the `toolchain` line in go.mod
+  # needs the next patch release.
+  govulncheck:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      # web/embed.go embeds web/dist, which is gitignored. The scan only needs
+      # the package to load, so a placeholder stands in for the real build.
+      - name: Placeholder frontend for embedding
+        run: |
+          mkdir -p web/dist
+          echo '<!doctype html>' > web/dist/index.html
+
+      - name: Install govulncheck
+        run: go install golang.org/x/vuln/cmd/govulncheck@latest
+
+      - name: Scan Go code and dependencies
+        run: govulncheck ./cmd/... ./internal/...
+
   web:
     runs-on: ubuntu-latest
     defaults:
@@ -66,6 +103,11 @@ jobs:
 
       - name: Install dependencies
         run: npm ci
+
+      # Packages shipped in the embedded UI. Build tooling (devDependencies)
+      # is not in the binary and is left out.
+      - name: Audit runtime dependencies
+        run: npm audit --omit=dev
 
       - name: Typecheck
         run: npm run typecheck

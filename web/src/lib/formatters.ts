@@ -96,3 +96,17 @@ export function thresholdColor(
   if (value >= warningThreshold) return 'warning'
   return 'ok'
 }
+
+const HTML_ESCAPES: Record<string, string> = {
+  '&': '&amp;',
+  '<': '&lt;',
+  '>': '&gt;',
+  '"': '&quot;',
+  "'": '&#39;',
+}
+
+// escapeHtml makes a string safe to place in markup. ECharts renders the string a
+// tooltip formatter returns as HTML, so every interpolated value must pass through it.
+export function escapeHtml(value: unknown): string {
+  return String(value ?? '').replace(/[&<>"']/g, (ch) => HTML_ESCAPES[ch])
+}

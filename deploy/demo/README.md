@@ -148,7 +148,7 @@ sudo ufw allow 8989/tcp
 `provision.sh` contains no passwords: it reads them from the `MONITOR_PASS`, `REPL_PASS` and
 `ADMIN_PASS` environment variables, and the chaos scripts read `MONITOR_PASS`. Choose strong values.
 For production:
-- Use TLS for PGPulse (configure in pgpulse.yml)
+- Use TLS for PGPulse: set `server.tls_cert` and `server.tls_key` in pgpulse.yml and remove `allow_insecure_http`, which the demo sets so that it can serve plain HTTP
 - Restrict PostgreSQL listen_addresses
 - Use certificate-based auth for replication
 - Don't expose port 8989 to the public internet without a reverse proxy

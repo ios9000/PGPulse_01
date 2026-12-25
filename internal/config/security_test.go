@@ -290,3 +290,36 @@ instances:
 		})
 	}
 }
+
+func TestCheckTransport(t *testing.T) {
+	tests := []struct {
+		name          string
+		listen        string
+		tls           bool
+		allowInsecure bool
+		wantErr       bool
+	}{
+		{name: "loopback plain HTTP", listen: "127.0.0.1:8989"},
+		{name: "ipv6 loopback plain HTTP", listen: "[::1]:8989"},
+		{name: "localhost plain HTTP", listen: "localhost:8989"},
+		{name: "all interfaces plain HTTP refused", listen: ":8080", wantErr: true},
+		{name: "0.0.0.0 plain HTTP refused", listen: "0.0.0.0:8080", wantErr: true},
+		{name: "LAN address plain HTTP refused", listen: "192.168.1.10:8080", wantErr: true},
+		{name: "hostname plain HTTP refused", listen: "db-monitor:8080", wantErr: true},
+		{name: "malformed refused", listen: "8080", wantErr: true},
+		{name: "all interfaces with TLS", listen: ":8443", tls: true},
+		{name: "LAN address with TLS", listen: "192.168.1.10:8443", tls: true},
+		{name: "all interfaces with override", listen: ":8080", allowInsecure: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			err := CheckTransport(tt.listen, tt.tls, tt.allowInsecure)
+			if (err != nil) != tt.wantErr {
+				t.Fatalf("CheckTransport() error = %v, wantErr %v", err, tt.wantErr)
+			}
+			if tt.wantErr && tt.listen != "8080" && !strings.Contains(err.Error(), "allow_insecure_http") {
+				t.Errorf("error should name the override, got: %v", err)
+			}
+		})
+	}
+}

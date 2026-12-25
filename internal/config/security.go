@@ -123,3 +123,25 @@ func isLoopbackHost(host string) bool {
 	ip := net.ParseIP(host)
 	return ip != nil && ip.IsLoopback()
 }
+
+// CheckTransport applies the transport policy to the address the server is
+// about to bind. Logins, bearer tokens and instance DSNs cross this listener,
+// so plain HTTP is accepted on a loopback address only. Any other address
+// needs TLS (server.tls_cert and server.tls_key), unless allowInsecureHTTP
+// says that something in front of the server terminates TLS.
+func CheckTransport(listen string, tlsEnabled, allowInsecureHTTP bool) error {
+	if tlsEnabled || allowInsecureHTTP {
+		return nil
+	}
+	host, _, err := net.SplitHostPort(listen)
+	if err != nil {
+		return fmt.Errorf("server.listen %q is not a valid host:port address: %w", listen, err)
+	}
+	if host != "" && isLoopbackHost(host) {
+		return nil
+	}
+	return fmt.Errorf(
+		"refusing to serve plain HTTP on %q: passwords, tokens and instance DSNs would cross the network unencrypted; "+
+			"set server.tls_cert and server.tls_key, listen on 127.0.0.1 or ::1, or, when a reverse proxy terminates TLS, "+
+			"set server.allow_insecure_http: true or pass --insecure-http", listen)
+}

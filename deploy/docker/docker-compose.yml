@@ -55,6 +55,11 @@ configs:
     content: |
       server:
         listen: ":8080"
+        # The container serves plain HTTP. Publish the port on localhost only or
+        # put a TLS-terminating reverse proxy in front of it before exposing it.
+        # To let PGPulse serve HTTPS itself, mount a certificate and set
+        # tls_cert and tls_key instead of this line.
+        allow_insecure_http: true
       storage:
         dsn: "host=postgres port=5432 dbname=pgpulse user=pgpulse password=${POSTGRES_PASSWORD} sslmode=disable"
         # The postgres service below is a TimescaleDB image, so the hypertable is on.
