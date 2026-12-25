@@ -31,8 +31,8 @@ layer of a DBA agent system (PGPulse = evidence, DBPortal = execution with human
 Cluster timeline, tier collectors, alerting, ML-based anomaly detection, and cross-tier RCA.
 
 ## Stack
-- Language: Go 1.25.0
-- PG Driver: jackc/pgx v5 (5.8.0)
+- Language: Go 1.26 (toolchain pinned in go.mod: go1.26.12)
+- PG Driver: jackc/pgx v5 (5.13.0)
 - HTTP: go-chi/chi v5 (5.2.5)
 - JWT: golang-jwt/jwt v5 (5.2.2)
 - Crypto: x/crypto (bcrypt)
@@ -41,7 +41,7 @@ Cluster timeline, tier collectors, alerting, ML-based anomaly detection, and cro
 - Logging: log/slog
 - Testing: testing + testcontainers-go
 - Linter: golangci-lint v2.10.1 (v2 config format)
-- Frontend: React + TypeScript + Tailwind CSS + Apache ECharts (embedded via go:embed, M5)
+- Frontend: React + TypeScript + Tailwind CSS + Apache ECharts 6 + React Router 7 (embedded via go:embed, M5)
 - ML: gonum.org/v1/gonum (M8)
 - Desktop: Wails v3 alpha.74 (build-tag gated `//go:build desktop`, M12)
 

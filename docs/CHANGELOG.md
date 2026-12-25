@@ -1,3 +1,27 @@
+## [Security fix 11] — 2026-12-25 — dependency upgrades and vulnerability scans in CI
+
+Fix 11 of `docs/security/REVIEW-2026-11.md` (finding 6.1).
+
+### Changed
+- **Go 1.26, toolchain pinned to go1.26.12** (`go.mod`). The review asked for the latest patch of the 1.25 line, but that line no longer receives fixes: on go1.25.14, its last release, `govulncheck` still reports standard-library vulnerabilities reachable from PGPulse (`net/http`, `crypto/x509`, `crypto/tls`), all fixed only in 1.26. Building from source now needs Go 1.26; the Docker builder image is `golang:1.26-alpine`.
+- **pgx v5.8.0 → v5.13.0** (fixes GO-2026-5004, SQL injection through placeholder confusion with dollar-quoted strings) and **`golang.org/x/text` v0.34.0 → v0.45.0** (GO-2026-5970, GO-2026-6629). `puddle` and `x/sync` move with them.
+- **React Router 6 → 7.18.8.** The review expected a fix inside version 6; advisories published since (open redirects, a ReDoS in route matching) are fixed only in 7.18.3 and later. No source change was needed: the app uses `BrowserRouter` through `react-router-dom`, which version 7 still provides.
+- **Apache ECharts 5.6 → 6.1.0** (cross-site scripting advisory). Charts are drawn with the project's own themes and look the same before and after.
+- Frontend build tooling was moved to patched versions within its current major versions (`vite`, `cross-spawn` and others).
+
+### Added
+- **CI scans.** `govulncheck` (fails on a vulnerability PGPulse code can reach) and `npm audit --omit=dev` (fails on any advisory in a package shipped in the UI) run on every push and pull request and weekly. A standard-library finding means the `toolchain` line in `go.mod` needs the next patch release.
+
+### Fixed
+- Tooltips built as HTML strings (RCA causal graph, query detail panel) escape the values they interpolate.
+- `internal/alert` integration tests wait for PostgreSQL to accept connections before connecting.
+
+### Known limits
+- Go 1.26 stops receiving fixes when Go 1.28 is released (expected February 2027); the weekly scan will start failing on the standard library then, and the fix is to move the Go line again.
+- `npm audit` still reports five advisories in test tooling (`vitest`, `jsdom`) that need major upgrades. They are not shipped in the binary and are not scanned in CI.
+
+---
+
 ## [M16 agent default] — 2026-12-25 — the agent is the default OS metrics path
 
 ### Changed (breaking for deployments that relied on the old default)
