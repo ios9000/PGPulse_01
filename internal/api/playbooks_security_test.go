@@ -165,12 +165,15 @@ func (m *memPlaybookStore) UpdateRunStep(_ context.Context, step *playbook.RunSt
 			run.Steps[i].Status = step.Status
 			run.Steps[i].SQLExecuted = step.SQLExecuted
 			run.Steps[i].Error = step.Error
+			run.Steps[i].ExecutedBy = step.ExecutedBy
 		}
 	}
 	return nil
 }
 
-func (m *memPlaybookStore) LockStepForExecution(_ context.Context, runID int64, stepOrder int) (bool, error) {
+// transition applies fn to a step whose status is one of from, as the
+// conditional UPDATEs of the real store do.
+func (m *memPlaybookStore) transition(runID int64, stepOrder int, from []string, fn func(*playbook.RunStep) bool) (bool, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	run, ok := m.runs[runID]
@@ -178,12 +181,74 @@ func (m *memPlaybookStore) LockStepForExecution(_ context.Context, runID int64, 
 		return false, nil
 	}
 	for i := range run.Steps {
-		if run.Steps[i].StepOrder == stepOrder && run.Steps[i].Status == "pending" {
-			run.Steps[i].Status = "running"
-			return true, nil
+		if run.Steps[i].StepOrder != stepOrder {
+			continue
+		}
+		for _, st := range from {
+			if run.Steps[i].Status == st {
+				return fn(&run.Steps[i]), nil
+			}
 		}
 	}
 	return false, nil
+}
+
+func (m *memPlaybookStore) LockStepForExecution(_ context.Context, runID int64, stepOrder int) (bool, error) {
+	return m.transition(runID, stepOrder, []string{"pending", "awaiting_confirmation", "approved"},
+		func(rs *playbook.RunStep) bool { rs.Status = "running"; return true })
+}
+
+func (m *memPlaybookStore) ResetStepForRetry(_ context.Context, runID int64, stepOrder int) error {
+	_, err := m.transition(runID, stepOrder, []string{"failed"}, func(rs *playbook.RunStep) bool {
+		rs.Status, rs.Error = "pending", ""
+		rs.ConfirmedBy, rs.ConfirmedSQLHash = "", ""
+		rs.RequestedBy, rs.ApprovedBy, rs.ApprovedSQLHash = "", "", ""
+		return true
+	})
+	return err
+}
+
+func (m *memPlaybookStore) SkipStep(_ context.Context, runID int64, stepOrder int, user string) (bool, error) {
+	return m.transition(runID, stepOrder,
+		[]string{"pending", "awaiting_confirmation", "pending_approval", "approved", "failed"},
+		func(rs *playbook.RunStep) bool { rs.Status, rs.ExecutedBy = "skipped", user; return true })
+}
+
+func (m *memPlaybookStore) ConfirmStep(_ context.Context, runID int64, stepOrder int, user, hash string) (bool, error) {
+	return m.transition(runID, stepOrder,
+		[]string{"pending", "awaiting_confirmation", "pending_approval", "approved"},
+		func(rs *playbook.RunStep) bool { rs.ConfirmedBy, rs.ConfirmedSQLHash = user, hash; return true })
+}
+
+func (m *memPlaybookStore) RequestStepApproval(_ context.Context, runID int64, stepOrder int, user string) (bool, error) {
+	return m.transition(runID, stepOrder, []string{"pending", "awaiting_confirmation", "pending_approval"},
+		func(rs *playbook.RunStep) bool {
+			rs.Status, rs.RequestedBy = "pending_approval", user
+			rs.ApprovedBy, rs.ApprovedSQLHash = "", ""
+			return true
+		})
+}
+
+func (m *memPlaybookStore) ApproveStep(_ context.Context, runID int64, stepOrder int, approver, hash string) (bool, error) {
+	return m.transition(runID, stepOrder, []string{"pending_approval"}, func(rs *playbook.RunStep) bool {
+		if rs.RequestedBy == "" || rs.RequestedBy == approver {
+			return false
+		}
+		rs.Status, rs.ApprovedBy, rs.ApprovedSQLHash = "approved", approver, hash
+		return true
+	})
+}
+
+// stepOf returns a copy of a run step as stored.
+func (m *memPlaybookStore) stepOf(runID int64, stepOrder int) playbook.RunStep {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, rs := range m.runs[runID].Steps {
+		if rs.StepOrder == stepOrder {
+			return rs
+		}
+	}
+	return playbook.RunStep{}
 }
 
 // refusingConnProvider counts connection attempts and refuses them. A step
@@ -410,9 +475,10 @@ func TestPlaybook_ExecuteGates(t *testing.T) {
 		{"remediate as dba, not confirmed", playbook.TierRemediate, auth.RoleDBA, nil, "awaiting_confirmation", false},
 		{"remediate as dba, confirmed", playbook.TierRemediate, auth.RoleDBA, confirmed, "", true},
 		{"dangerous as app_admin, confirmed", playbook.TierDangerous, auth.RoleAppAdmin, confirmed, "awaiting_approval", false},
-		{"dangerous as dba, not confirmed", playbook.TierDangerous, auth.RoleDBA, nil, "awaiting_confirmation", false},
-		{"dangerous as dba, confirmed", playbook.TierDangerous, auth.RoleDBA, confirmed, "", true},
-		{"dangerous as super_admin, confirmed", playbook.TierDangerous, auth.RoleSuperAdmin, confirmed, "", true},
+		{"dangerous as dba, not confirmed", playbook.TierDangerous, auth.RoleDBA, nil, "awaiting_approval", false},
+		// Without a recorded approval a dangerous step runs for nobody.
+		{"dangerous as dba, not approved", playbook.TierDangerous, auth.RoleDBA, confirmed, "awaiting_approval", false},
+		{"dangerous as super_admin, not approved", playbook.TierDangerous, auth.RoleSuperAdmin, confirmed, "awaiting_approval", false},
 		{"external as app_admin", playbook.TierExternal, auth.RoleAppAdmin, nil, "manual_action", false},
 	}
 	for _, tt := range tests {

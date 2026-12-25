@@ -113,6 +113,12 @@ func (s *APIServer) handleCreateInstance(w http.ResponseWriter, r *http.Request)
 	}
 
 	host, port := parseHostPort(req.DSN)
+	// The DSN holds a password and never goes into the audit trail.
+	auditSet(r, "instance_id", req.ID)
+	auditSet(r, "name", req.Name)
+	auditSet(r, "host", host)
+	auditSet(r, "port", port)
+	auditSet(r, "enabled", enabled)
 
 	rec := storage.InstanceRecord{
 		ID:       req.ID,
@@ -172,12 +178,24 @@ func (s *APIServer) handleUpdateInstance(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
+	auditSet(r, "previous_host", existing.Host)
+	auditSet(r, "previous_port", existing.Port)
+	auditSet(r, "dsn_changed", req.DSN != nil && *req.DSN != existing.DSN)
 	if req.Name != nil {
+		auditSet(r, "name", *req.Name)
 		existing.Name = *req.Name
+	}
+	if req.Enabled != nil {
+		auditSet(r, "enabled", *req.Enabled)
+	}
+	if req.MaxConns != nil {
+		auditSet(r, "max_conns", *req.MaxConns)
 	}
 	if req.DSN != nil {
 		existing.DSN = *req.DSN
 		existing.Host, existing.Port = parseHostPort(*req.DSN)
+		auditSet(r, "host", existing.Host)
+		auditSet(r, "port", existing.Port)
 	}
 	if req.Enabled != nil {
 		existing.Enabled = *req.Enabled
@@ -230,6 +248,11 @@ func (s *APIServer) handleBulkImport(w http.ResponseWriter, r *http.Request) {
 
 	var imported, skipped int
 	var errors []string
+	var importedIDs []string
+	defer func() {
+		auditSet(r, "imported_ids", importedIDs)
+		auditSet(r, "skipped", skipped)
+	}()
 
 	for {
 		record, err := reader.Read()
@@ -294,6 +317,7 @@ func (s *APIServer) handleBulkImport(w http.ResponseWriter, r *http.Request) {
 		}
 
 		imported++
+		importedIDs = append(importedIDs, id)
 	}
 
 	writeJSON(w, http.StatusOK, Envelope{
@@ -327,6 +351,10 @@ func (s *APIServer) handleTestConnection(w http.ResponseWriter, r *http.Request)
 			return
 		}
 	}
+
+	testHost, testPort := parseHostPort(req.DSN)
+	auditSet(r, "host", testHost)
+	auditSet(r, "port", testPort)
 
 	testCtx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 	defer cancel()

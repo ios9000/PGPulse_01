@@ -10,6 +10,7 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"github.com/ios9000/PGPulse_01/internal/alert"
+	"github.com/ios9000/PGPulse_01/internal/audit"
 	"github.com/ios9000/PGPulse_01/internal/auth"
 	"github.com/ios9000/PGPulse_01/internal/collector"
 	"github.com/ios9000/PGPulse_01/internal/config"
@@ -67,6 +68,7 @@ type APIServer struct {
 	playbookExecutor  *playbook.Executor              // nil when playbooks disabled
 	playbookResolver  *playbook.Resolver              // nil when playbooks disabled
 	forecastEngine    *forecast.ForecastEngine         // nil when forecast disabled
+	auditStore        audit.Store                      // nil without persistent storage: audit goes to the log
 	liveMode          bool
 	memoryRetention   time.Duration
 	authMode          auth.AuthMode
@@ -172,6 +174,7 @@ func (s *APIServer) SetForecastEngine(engine *forecast.ForecastEngine) {
 // Routes builds the chi router with all middleware and endpoints.
 func (s *APIServer) Routes() http.Handler {
 	r := chi.NewRouter()
+	root := r
 
 	r.Use(requestIDMiddleware)
 	r.Use(securityHeadersMiddleware)
@@ -198,7 +201,11 @@ func (s *APIServer) Routes() http.Handler {
 			// Protected routes — require a valid access token.
 			r.Group(func(r chi.Router) {
 				r.Use(auth.RequireAuth(s.jwtService, writeErrorRaw))
+				// After authentication, before any permission check, so that
+				// refused attempts are recorded too.
+				r.Use(s.auditMiddleware(root))
 				r.Get("/auth/me", s.handleMe)
+				r.With(requireSuperAdmin).Get("/audit-log", s.handleListAuditLog)
 				r.Get("/instances", s.handleListInstances)
 				r.Get("/instances/{id}", s.handleGetInstance)
 				r.Get("/instances/{id}/metrics", s.handleQueryMetrics)
@@ -391,7 +398,9 @@ func (s *APIServer) Routes() http.Handler {
 			// Inject implicit admin claims for downstream handlers.
 			r.Group(func(r chi.Router) {
 				r.Use(auth.NewAuthMiddleware(nil, auth.AuthDisabled, writeErrorRaw))
+				r.Use(s.auditMiddleware(root))
 				r.Get("/auth/me", s.handleMe)
+				r.Get("/audit-log", s.handleListAuditLog)
 				r.Get("/instances", s.handleListInstances)
 				r.Get("/instances/{id}", s.handleGetInstance)
 				r.Get("/instances/{id}/metrics", s.handleQueryMetrics)

@@ -159,6 +159,10 @@ func (s *APIServer) handleManualCapture(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
+	auditSet(r, "database", req.Database)
+	auditSet(r, "query", auditTruncate(req.Query))
+	auditSet(r, "sql_sha256", sqlSHA256(req.Query))
+
 	conn, err := s.connProvider.ConnFor(r.Context(), instanceID)
 	if err != nil {
 		s.logger.ErrorContext(r.Context(), "failed to get connection for manual capture",

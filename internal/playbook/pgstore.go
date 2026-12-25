@@ -453,7 +453,7 @@ func (s *PGStore) CreateRunStep(ctx context.Context, step *RunStep) (int64, erro
 	var id int64
 	err := s.pool.QueryRow(ctx, `
 		INSERT INTO playbook_run_steps (run_id, step_order, status, sql_executed,
-			result_json, result_verdict, result_message, error, executed_at, duration_ms, confirmed_by,
+			result_json, result_verdict, result_message, error, executed_at, duration_ms, executed_by,
 			step_snapshot)
 		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
 		ON CONFLICT (run_id, step_order) DO UPDATE SET
@@ -461,13 +461,13 @@ func (s *PGStore) CreateRunStep(ctx context.Context, step *RunStep) (int64, erro
 			result_json=EXCLUDED.result_json, result_verdict=EXCLUDED.result_verdict,
 			result_message=EXCLUDED.result_message, error=EXCLUDED.error,
 			executed_at=EXCLUDED.executed_at, duration_ms=EXCLUDED.duration_ms,
-			confirmed_by=EXCLUDED.confirmed_by
+			executed_by=EXCLUDED.executed_by
 		RETURNING id`,
 		step.RunID, step.StepOrder, step.Status,
 		nilIfEmpty(step.SQLExecuted), step.ResultJSON,
 		nilIfEmpty(step.ResultVerdict), nilIfEmpty(step.ResultMessage),
 		nilIfEmpty(step.Error), step.ExecutedAt, step.DurationMs,
-		nilIfEmpty(step.ConfirmedBy), snapshot,
+		nilIfEmpty(step.ExecutedBy), snapshot,
 	).Scan(&id)
 	if err != nil {
 		return 0, fmt.Errorf("create run step: %w", err)
@@ -475,17 +475,18 @@ func (s *PGStore) CreateRunStep(ctx context.Context, step *RunStep) (int64, erro
 	return id, nil
 }
 
-// UpdateRunStep updates an existing run step.
+// UpdateRunStep stores the outcome of a step. It does not touch the step's
+// confirmation and approval record.
 func (s *PGStore) UpdateRunStep(ctx context.Context, step *RunStep) error {
 	_, err := s.pool.Exec(ctx, `
 		UPDATE playbook_run_steps SET status=$1, sql_executed=$2, result_json=$3,
 			result_verdict=$4, result_message=$5, error=$6, executed_at=$7,
-			duration_ms=$8, confirmed_by=$9
+			duration_ms=$8, executed_by=$9
 		WHERE run_id=$10 AND step_order=$11`,
 		step.Status, nilIfEmpty(step.SQLExecuted), step.ResultJSON,
 		nilIfEmpty(step.ResultVerdict), nilIfEmpty(step.ResultMessage),
 		nilIfEmpty(step.Error), step.ExecutedAt, step.DurationMs,
-		nilIfEmpty(step.ConfirmedBy), step.RunID, step.StepOrder,
+		nilIfEmpty(step.ExecutedBy), step.RunID, step.StepOrder,
 	)
 	return err
 }
@@ -495,7 +496,8 @@ func (s *PGStore) GetRunSteps(ctx context.Context, runID int64) ([]RunStep, erro
 	rows, err := s.pool.Query(ctx, `
 		SELECT id, run_id, step_order, status, sql_executed, result_json,
 			result_verdict, result_message, error, executed_at, duration_ms, confirmed_by,
-			step_snapshot
+			step_snapshot, executed_by, confirmed_at, confirmed_sql_hash,
+			requested_by, requested_at, approved_by, approved_at, approved_sql_hash
 		FROM playbook_run_steps
 		WHERE run_id = $1
 		ORDER BY step_order`, runID)
@@ -508,12 +510,23 @@ func (s *PGStore) GetRunSteps(ctx context.Context, runID int64) ([]RunStep, erro
 	for rows.Next() {
 		var rs RunStep
 		var sqlExec, verdict, msg, errMsg, confirmedBy *string
+		var executedBy, confirmedHash, requestedBy, approvedBy, approvedHash *string
 		var snapshot []byte
 		err := rows.Scan(&rs.ID, &rs.RunID, &rs.StepOrder, &rs.Status,
 			&sqlExec, &rs.ResultJSON, &verdict, &msg, &errMsg,
-			&rs.ExecutedAt, &rs.DurationMs, &confirmedBy, &snapshot)
+			&rs.ExecutedAt, &rs.DurationMs, &confirmedBy, &snapshot,
+			&executedBy, &rs.ConfirmedAt, &confirmedHash,
+			&requestedBy, &rs.RequestedAt, &approvedBy, &rs.ApprovedAt, &approvedHash)
 		if err != nil {
 			return nil, fmt.Errorf("scan run step: %w", err)
+		}
+		for dst, src := range map[*string]*string{
+			&rs.ExecutedBy: executedBy, &rs.ConfirmedSQLHash: confirmedHash,
+			&rs.RequestedBy: requestedBy, &rs.ApprovedBy: approvedBy, &rs.ApprovedSQLHash: approvedHash,
+		} {
+			if src != nil {
+				*dst = *src
+			}
 		}
 		if len(snapshot) > 0 {
 			var def Step
@@ -543,37 +556,84 @@ func (s *PGStore) GetRunSteps(ctx context.Context, runID int64) ([]RunStep, erro
 }
 
 // LockStepForExecution atomically sets a step to running if it is in an executable state.
-// Returns false if the step is already running or completed.
+// Returns false if the step is running, completed, or waiting for approval.
 func (s *PGStore) LockStepForExecution(ctx context.Context, runID int64, stepOrder int) (bool, error) {
-	var id int64
-	err := s.pool.QueryRow(ctx, `
+	return s.stepTransition(ctx, "lock step", `
 		UPDATE playbook_run_steps SET status = 'running'
 		WHERE run_id = $1 AND step_order = $2
-			AND status IN ('pending', 'awaiting_confirmation', 'pending_approval')
-		RETURNING id`, runID, stepOrder).Scan(&id)
-	if err != nil {
-		if err == pgx.ErrNoRows {
-			return false, nil
-		}
-		return false, fmt.Errorf("lock step: %w", err)
-	}
-	return true, nil
+			AND status IN ('pending', 'awaiting_confirmation', 'approved')
+		RETURNING id`, runID, stepOrder)
 }
 
-// ResetStepForRetry resets a failed step back to pending.
+// ResetStepForRetry resets a failed step back to pending and clears its
+// confirmation and approval, which covered the execution that failed.
 func (s *PGStore) ResetStepForRetry(ctx context.Context, runID int64, stepOrder int) error {
 	_, err := s.pool.Exec(ctx, `
-		UPDATE playbook_run_steps SET status = 'pending', error = NULL
+		UPDATE playbook_run_steps SET status = 'pending', error = NULL,
+			confirmed_by = NULL, confirmed_at = NULL, confirmed_sql_hash = NULL,
+			requested_by = NULL, requested_at = NULL,
+			approved_by = NULL, approved_at = NULL, approved_sql_hash = NULL
 		WHERE run_id = $1 AND step_order = $2 AND status = 'failed'`, runID, stepOrder)
 	return err
 }
 
-// RequestStepApproval sets a step's status to pending_approval.
-func (s *PGStore) RequestStepApproval(ctx context.Context, runID int64, stepOrder int) error {
-	_, err := s.pool.Exec(ctx, `
-		UPDATE playbook_run_steps SET status = 'pending_approval'
-		WHERE run_id = $1 AND step_order = $2 AND status IN ('pending', 'awaiting_confirmation')`, runID, stepOrder)
-	return err
+// SkipStep marks a step that has not completed as skipped.
+func (s *PGStore) SkipStep(ctx context.Context, runID int64, stepOrder int, user string) (bool, error) {
+	return s.stepTransition(ctx, "skip step", `
+		UPDATE playbook_run_steps SET status = 'skipped', executed_by = $3, executed_at = NOW()
+		WHERE run_id = $1 AND step_order = $2
+			AND status IN ('pending', 'awaiting_confirmation', 'pending_approval', 'approved', 'failed')
+		RETURNING id`, runID, stepOrder, user)
+}
+
+// ConfirmStep records who confirmed the step's SQL, and when.
+func (s *PGStore) ConfirmStep(ctx context.Context, runID int64, stepOrder int, user, sqlHash string) (bool, error) {
+	return s.stepTransition(ctx, "confirm step", `
+		UPDATE playbook_run_steps
+		SET confirmed_by = $3, confirmed_at = NOW(), confirmed_sql_hash = $4
+		WHERE run_id = $1 AND step_order = $2
+			AND status IN ('pending', 'awaiting_confirmation', 'pending_approval', 'approved')
+		RETURNING id`, runID, stepOrder, user, sqlHash)
+}
+
+// RequestStepApproval records the requester and sets the step to
+// pending_approval. A step that is already pending_approval can be requested
+// again, which replaces the requester: rows from before migration 030 have
+// none, and without one nobody could approve them.
+func (s *PGStore) RequestStepApproval(ctx context.Context, runID int64, stepOrder int, requestedBy string) (bool, error) {
+	return s.stepTransition(ctx, "request step approval", `
+		UPDATE playbook_run_steps
+		SET status = 'pending_approval', requested_by = $3, requested_at = NOW(),
+			approved_by = NULL, approved_at = NULL, approved_sql_hash = NULL
+		WHERE run_id = $1 AND step_order = $2
+			AND status IN ('pending', 'awaiting_confirmation', 'pending_approval')
+		RETURNING id`, runID, stepOrder, requestedBy)
+}
+
+// ApproveStep records the approval of a step that is pending_approval. The
+// requester cannot approve: the condition is part of the UPDATE, so two
+// concurrent calls cannot get around it.
+func (s *PGStore) ApproveStep(ctx context.Context, runID int64, stepOrder int, approver, sqlHash string) (bool, error) {
+	return s.stepTransition(ctx, "approve step", `
+		UPDATE playbook_run_steps
+		SET status = 'approved', approved_by = $3, approved_at = NOW(), approved_sql_hash = $4
+		WHERE run_id = $1 AND step_order = $2 AND status = 'pending_approval'
+			AND requested_by IS NOT NULL AND requested_by <> $3
+		RETURNING id`, runID, stepOrder, approver, sqlHash)
+}
+
+// stepTransition runs a conditional UPDATE ... RETURNING id on one run step
+// and reports whether a row matched.
+func (s *PGStore) stepTransition(ctx context.Context, what, query string, args ...any) (bool, error) {
+	var id int64
+	err := s.pool.QueryRow(ctx, query, args...).Scan(&id)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return false, nil
+		}
+		return false, fmt.Errorf("%s: %w", what, err)
+	}
+	return true, nil
 }
 
 // SeedBuiltins inserts built-in playbooks using INSERT ON CONFLICT DO NOTHING.

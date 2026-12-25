@@ -161,6 +161,10 @@ func (s *APIServer) handleExplain(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	auditSet(r, "database", req.Database)
+	auditSet(r, "analyze", req.Analyze)
+	auditSet(r, "query", auditTruncate(req.Query))
+	auditSet(r, "sql_sha256", sqlSHA256(req.Query))
 	if err := checkExplainQuery(req.Query); err != nil {
 		writeError(w, http.StatusBadRequest, "statement_not_allowed", err.Error())
 		return

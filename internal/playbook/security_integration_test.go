@@ -229,3 +229,157 @@ func TestMigration020_NormalisesUnknownTiers(t *testing.T) {
 		}
 	}
 }
+
+// Security fix 7: confirmations and approvals are rows, and the rules that
+// matter (no self-approval, no execution while approval is pending) are part
+// of the UPDATE statements.
+func TestPGStore_ConfirmationAndApprovalRecords(t *testing.T) {
+	pool, _ := setupPlaybookDB(t)
+	ctx := context.Background()
+	store := playbook.NewPGStore(pool)
+
+	id, err := store.Create(ctx, &playbook.Playbook{Slug: "d", Name: "d", Status: "stable", Version: 1,
+		Steps: []playbook.Step{{StepOrder: 1, Name: "s", SafetyTier: playbook.TierDangerous, SQLTemplate: "SELECT 1"}}})
+	if err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	runID, err := store.CreateRun(ctx, &playbook.Run{PlaybookID: id, PlaybookVersion: 1, InstanceID: "x",
+		StartedBy: "alice", Status: "in_progress", CurrentStepOrder: 1})
+	if err != nil {
+		t.Fatalf("create run: %v", err)
+	}
+	def := playbook.Step{StepOrder: 1, Name: "s", SafetyTier: playbook.TierDangerous, SQLTemplate: "SELECT 1"}
+	if _, err := store.CreateRunStep(ctx, &playbook.RunStep{RunID: runID, StepOrder: 1, Status: "pending", Definition: &def}); err != nil {
+		t.Fatalf("create run step: %v", err)
+	}
+	step := func() playbook.RunStep {
+		t.Helper()
+		steps, err := store.GetRunSteps(ctx, runID)
+		if err != nil || len(steps) != 1 {
+			t.Fatalf("get run steps: %v (%d)", err, len(steps))
+		}
+		return steps[0]
+	}
+	must := func(what string, want bool) func(bool, error) {
+		return func(got bool, err error) {
+			t.Helper()
+			if err != nil {
+				t.Fatalf("%s: %v", what, err)
+			}
+			if got != want {
+				t.Fatalf("%s = %v, want %v", what, got, want)
+			}
+		}
+	}
+
+	must("approve before a request", false)(store.ApproveStep(ctx, runID, 1, "bob", "h"))
+	must("request approval", true)(store.RequestStepApproval(ctx, runID, 1, "alice"))
+	must("lock while pending approval", false)(store.LockStepForExecution(ctx, runID, 1))
+	must("self-approval", false)(store.ApproveStep(ctx, runID, 1, "alice", "h"))
+	must("approval by a second user", true)(store.ApproveStep(ctx, runID, 1, "bob", "h"))
+	must("second approval", false)(store.ApproveStep(ctx, runID, 1, "carol", "h"))
+	must("confirm", true)(store.ConfirmStep(ctx, runID, 1, "alice", "h"))
+
+	rs := step()
+	if rs.Status != "approved" || rs.RequestedBy != "alice" || rs.ApprovedBy != "bob" || rs.ApprovedSQLHash != "h" ||
+		rs.ConfirmedBy != "alice" || rs.ConfirmedSQLHash != "h" ||
+		rs.RequestedAt == nil || rs.ApprovedAt == nil || rs.ConfirmedAt == nil {
+		t.Errorf("after approval and confirmation: %+v", rs)
+	}
+
+	must("lock approved step", true)(store.LockStepForExecution(ctx, runID, 1))
+	// Storing the outcome keeps the approval record and names the executor.
+	if err := store.UpdateRunStep(ctx, &playbook.RunStep{RunID: runID, StepOrder: 1, Status: "failed", Error: "e", ExecutedBy: "alice"}); err != nil {
+		t.Fatalf("update run step: %v", err)
+	}
+	rs = step()
+	if rs.ExecutedBy != "alice" || rs.ApprovedBy != "bob" || rs.ConfirmedBy != "alice" {
+		t.Errorf("after execution: %+v", rs)
+	}
+	must("skip a failed step is allowed", true)(store.SkipStep(ctx, runID, 1, "carol"))
+	must("skip twice", false)(store.SkipStep(ctx, runID, 1, "carol"))
+
+	// A retry clears the confirmation and the approval.
+	if _, err := pool.Exec(ctx, "UPDATE playbook_run_steps SET status = 'failed' WHERE run_id = $1", runID); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.ResetStepForRetry(ctx, runID, 1); err != nil {
+		t.Fatalf("reset: %v", err)
+	}
+	rs = step()
+	if rs.Status != "pending" || rs.ApprovedBy != "" || rs.RequestedBy != "" || rs.ConfirmedBy != "" ||
+		rs.ApprovedAt != nil || rs.ConfirmedSQLHash != "" {
+		t.Errorf("after retry: %+v", rs)
+	}
+}
+
+// Before migration 030 confirmed_by held the executor of every completed
+// step. The migration moves it to executed_by.
+func TestMigration030_MovesExecutorOutOfConfirmedBy(t *testing.T) {
+	pool, _ := setupPlaybookDB(t)
+	ctx := context.Background()
+	store := playbook.NewPGStore(pool)
+	id, err := store.Create(ctx, &playbook.Playbook{Slug: "m", Name: "m", Status: "stable", Version: 1,
+		Steps: []playbook.Step{{StepOrder: 1, Name: "s", SafetyTier: playbook.TierDiagnostic, SQLTemplate: "SELECT 1"}}})
+	if err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	runID, err := store.CreateRun(ctx, &playbook.Run{PlaybookID: id, PlaybookVersion: 1, InstanceID: "x",
+		StartedBy: "u", Status: "completed", CurrentStepOrder: 1})
+	if err != nil {
+		t.Fatalf("create run: %v", err)
+	}
+	// An old row, as the code before this migration wrote it.
+	if _, err := pool.Exec(ctx, `
+		INSERT INTO playbook_run_steps (run_id, step_order, status, duration_ms, confirmed_by, executed_by)
+		VALUES ($1, 1, 'completed', 0, 'olduser', NULL)`, runID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, "DELETE FROM schema_migrations WHERE version = '030_audit_log.sql'"); err != nil {
+		t.Fatal(err)
+	}
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	if err := storage.Migrate(ctx, pool, logger, storage.MigrateOptions{}); err != nil {
+		t.Fatalf("re-run migration 030: %v", err)
+	}
+	steps, err := store.GetRunSteps(ctx, runID)
+	if err != nil || len(steps) != 1 {
+		t.Fatalf("get run steps: %v", err)
+	}
+	if steps[0].ExecutedBy != "olduser" || steps[0].ConfirmedBy != "" {
+		t.Errorf("executed_by = %q, confirmed_by = %q, want olduser and empty", steps[0].ExecutedBy, steps[0].ConfirmedBy)
+	}
+}
+
+// A step left in pending_approval by the code before migration 030 has no
+// requester. Asking again gives it one, so it can be approved by someone else.
+func TestPGStore_OldPendingApprovalCanBeRequestedAgain(t *testing.T) {
+	pool, _ := setupPlaybookDB(t)
+	ctx := context.Background()
+	store := playbook.NewPGStore(pool)
+	id, err := store.Create(ctx, &playbook.Playbook{Slug: "o", Name: "o", Status: "stable", Version: 1,
+		Steps: []playbook.Step{{StepOrder: 1, Name: "s", SafetyTier: playbook.TierDangerous, SQLTemplate: "SELECT 1"}}})
+	if err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	runID, err := store.CreateRun(ctx, &playbook.Run{PlaybookID: id, PlaybookVersion: 1, InstanceID: "x",
+		StartedBy: "u", Status: "in_progress", CurrentStepOrder: 1})
+	if err != nil {
+		t.Fatalf("create run: %v", err)
+	}
+	if _, err := store.CreateRunStep(ctx, &playbook.RunStep{RunID: runID, StepOrder: 1, Status: "pending_approval"}); err != nil {
+		t.Fatalf("create run step: %v", err)
+	}
+	if ok, err := store.ApproveStep(ctx, runID, 1, "bob", "h"); err != nil || ok {
+		t.Fatalf("approve without a requester = %v, %v; want false", ok, err)
+	}
+	if ok, err := store.RequestStepApproval(ctx, runID, 1, "alice"); err != nil || !ok {
+		t.Fatalf("request again = %v, %v; want true", ok, err)
+	}
+	if ok, err := store.ApproveStep(ctx, runID, 1, "alice", "h"); err != nil || ok {
+		t.Fatalf("self-approval = %v, %v; want false", ok, err)
+	}
+	if ok, err := store.ApproveStep(ctx, runID, 1, "bob", "h"); err != nil || !ok {
+		t.Fatalf("approve = %v, %v; want true", ok, err)
+	}
+}
