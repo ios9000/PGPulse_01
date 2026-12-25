@@ -177,6 +177,10 @@ func (s *APIServer) Routes() http.Handler {
 	r.Use(securityHeadersMiddleware)
 	r.Use(loggerMiddleware(s.logger))
 	r.Use(recovererMiddleware(s.logger))
+	r.Use(s.bodyLimitMiddleware)
+	if s.serverCfg.TLSEnabled() {
+		r.Use(hstsMiddleware)
+	}
 	if s.serverCfg.CORSEnabled {
 		r.Use(corsMiddleware(s.serverCfg.CORSOrigin))
 	}

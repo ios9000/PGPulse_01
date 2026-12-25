@@ -78,6 +78,11 @@ links to postgresql.org and similar sites, which are rendered as links only and 
 
 ### 1.4 TLS posture
 
+- *(Addressed by security fix 12, December 2026: `server.tls_cert` and `server.tls_key` turn on an HTTPS listener
+  (TLS 1.2 or newer, HSTS). Without them the server refuses a non-loopback address unless
+  `server.allow_insecure_http` or `--insecure-http` is set. Request bodies are limited to 1 MiB, the CSV import to
+  8 MiB and 1000 rows, and `ReadHeaderTimeout`, `IdleTimeout` and `MaxHeaderBytes` are set explicitly. The agent
+  listener is unchanged.)*
 - **The server has no HTTPS listener.** It calls `httpServer.ListenAndServe()` (`main.go:644`); there is no
   `ListenAndServeTLS`, certificate setting or `tls.Config` for the listener. TLS must be terminated by a reverse proxy.
 - **The agent has no HTTPS listener** (`internal/agent/server.go:60`).
@@ -567,7 +572,8 @@ document.
    listens on loopback only. See 4.2.)* **Auth off by default; auth-off means implicit `super_admin` for every caller**, on all interfaces, including
    session terminate and EXPLAIN ANALYZE (`internal/config/config.go:95`; `internal/auth/middleware.go:33-46`;
    `server.go:377-525`). Live mode cannot enable auth (`internal/config/load.go:273-275`).
-2. **No TLS on the server or agent listeners** (`main.go:644`; `internal/agent/server.go:60`).
+2. *(Server addressed by security fix 12, December 2026: optional TLS, and plain HTTP refused on a non-loopback
+   address without an explicit opt-in. See 1.4. The agent listener still has no TLS.)* **No TLS on the server or agent listeners** (`main.go:644`; `internal/agent/server.go:60`).
 3. *(Addressed in M16, December 2026: the default is now `agent`; `sql` must be set explicitly. See section 7.)* **Default `os_metrics_method: sql` needs file-read grants equivalent to reading the PostgreSQL data directory and
    key material** (section 7). The default is unchanged pending an owner decision; a startup warning is logged.
 4. **`app_admin` can get arbitrary single-statement SQL executed on monitored servers** through playbooks; unknown

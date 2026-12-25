@@ -1,3 +1,25 @@
+## [Security fix 12] — 2026-12-25 — request limits, explicit server timeouts, optional TLS
+
+Finding 7.1 of `docs/security/REVIEW-2026-11.md`.
+
+### Changed (breaking for servers that listen on a non-loopback address)
+- **Plain HTTP is served on loopback only.** A server whose `server.listen` is not a loopback address (`:8080` counts, it means all interfaces) refuses to start unless one of these is set: `server.tls_cert` with `server.tls_key`, or `server.allow_insecure_http: true` (the `--insecure-http` flag does the same) for a server behind a TLS-terminating reverse proxy. The error message names all three ways out. Docker Compose and the demo provisioning script set `allow_insecure_http: true`, so they start as before.
+- **Request bodies are limited.** 1 MiB on every route (`server.max_body_bytes`); the CSV instance import takes 8 MiB (`server.bulk_import_max_body_bytes`) and at most 1000 rows per request (`server.bulk_import_max_rows`). A larger request gets `413` with code `body_too_large` or `too_many_rows`, and an import over either limit creates nothing.
+
+### Added
+- **Optional TLS.** With `server.tls_cert` and `server.tls_key` the server speaks HTTPS only (TLS 1.2 or newer, HTTP/2) and sends `Strict-Transport-Security`. The certificate is loaded at startup: a missing file or a mismatched key stops the server with an error. A renewed certificate needs a restart.
+- `server.read_header_timeout` (10 s), `server.idle_timeout` (120 s) and `server.max_header_bytes` (64 KiB) are set explicitly; before, the first two fell back to `read_timeout` and the third to 1 MiB.
+
+### Fixed
+- Live mode without a config file ran with no read, write or shutdown timeout at all, because the defaults were applied only when a config file was loaded.
+- The CSV import looped forever when the request body could not be read to the end (a dropped connection). It now answers `400`.
+
+### Not covered
+- The agent (`pgpulse-agent`) still serves plain HTTP without authentication.
+- `PGPULSE_SERVER_*` environment overrides do not reach settings whose name contains an underscore (`tls_cert`, `allow_insecure_http`, and older ones such as `log_level`); set them in the config file.
+
+---
+
 ## [M16 agent default] — 2026-12-25 — the agent is the default OS metrics path
 
 ### Changed (breaking for deployments that relied on the old default)

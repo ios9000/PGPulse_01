@@ -86,14 +86,8 @@ func validate(cfg *Config) error {
 		return fmt.Errorf("server.log_level %q must be one of: debug, info, warn, error", cfg.Server.LogLevel)
 	}
 
-	if cfg.Server.ReadTimeout == 0 {
-		cfg.Server.ReadTimeout = 30 * time.Second
-	}
-	if cfg.Server.WriteTimeout == 0 {
-		cfg.Server.WriteTimeout = 60 * time.Second
-	}
-	if cfg.Server.ShutdownTimeout == 0 {
-		cfg.Server.ShutdownTimeout = 10 * time.Second
+	if err := validateServerLimits(&cfg.Server); err != nil {
+		return err
 	}
 	if cfg.Server.CORSOrigin == "" {
 		cfg.Server.CORSOrigin = "http://localhost:5173"
@@ -293,6 +287,39 @@ func alertingDefaults(c *AlertingConfig) {
 			c.Email.SendTimeoutSeconds = 10
 		}
 	}
+}
+
+// validateServerLimits applies the HTTP server defaults and rejects negative
+// limits and a half-configured TLS pair.
+func validateServerLimits(c *ServerConfig) error {
+	durations := map[string]time.Duration{
+		"read_timeout":        c.ReadTimeout,
+		"write_timeout":       c.WriteTimeout,
+		"shutdown_timeout":    c.ShutdownTimeout,
+		"read_header_timeout": c.ReadHeaderTimeout,
+		"idle_timeout":        c.IdleTimeout,
+	}
+	for name, d := range durations {
+		if d < 0 {
+			return fmt.Errorf("server.%s must not be negative", name)
+		}
+	}
+	sizes := map[string]int64{
+		"max_header_bytes":           int64(c.MaxHeaderBytes),
+		"max_body_bytes":             c.MaxBodyBytes,
+		"bulk_import_max_body_bytes": c.BulkImportMaxBodyBytes,
+		"bulk_import_max_rows":       int64(c.BulkImportMaxRows),
+	}
+	for name, n := range sizes {
+		if n < 0 {
+			return fmt.Errorf("server.%s must not be negative", name)
+		}
+	}
+	if (c.TLSCert == "") != (c.TLSKey == "") {
+		return fmt.Errorf("server.tls_cert and server.tls_key must be set together")
+	}
+	c.ApplyDefaults()
+	return nil
 }
 
 // validateAuth applies auth defaults and validates auth config when enabled.

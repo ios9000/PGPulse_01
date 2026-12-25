@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/csv"
 	"encoding/json"
+	stderrors "errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -15,6 +16,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5"
 
+	"github.com/ios9000/PGPulse_01/internal/config"
 	"github.com/ios9000/PGPulse_01/internal/storage"
 )
 
@@ -225,23 +227,49 @@ func (s *APIServer) handleBulkImport(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	maxRows := s.serverCfg.BulkImportMaxRows
+	if maxRows <= 0 {
+		maxRows = config.DefaultBulkImportMaxRows
+	}
+
 	reader := csv.NewReader(r.Body)
 	reader.TrimLeadingSpace = true
 
 	var imported, skipped int
 	var errors []string
 
+	// Read the whole file before creating anything, so a file over the row
+	// cap or the body limit imports nothing.
+	var records [][]string
+	rows := 0
 	for {
 		record, err := reader.Read()
 		if err == io.EOF {
 			break
 		}
+		rows++
+		if rows > maxRows {
+			writeError(w, http.StatusRequestEntityTooLarge, "too_many_rows",
+				fmt.Sprintf("bulk import accepts at most %d rows per request", maxRows))
+			return
+		}
 		if err != nil {
+			var parseErr *csv.ParseError
+			if !stderrors.As(err, &parseErr) {
+				// Not a malformed row: the body could not be read (cut off at
+				// the size limit, or the client went away). The body-limit
+				// middleware turns this 400 into a 413 when the limit was hit.
+				writeError(w, http.StatusBadRequest, "bad_request", "could not read the request body")
+				return
+			}
 			errors = append(errors, fmt.Sprintf("CSV parse error: %v", err))
 			skipped++
 			continue
 		}
+		records = append(records, record)
+	}
 
+	for _, record := range records {
 		if len(record) < 3 {
 			errors = append(errors, fmt.Sprintf("row needs at least 3 fields (id, name, dsn), got %d", len(record)))
 			skipped++
