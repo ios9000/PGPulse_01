@@ -37,7 +37,7 @@
 | M15_01 | Maintenance Forecasting (ETA + Need) | ✅ Done | 2026-03-28 |
 | M15_02 | Window Feasibility + Full UI + Integrations | ⛔ Superseded by M18 | — |
 | M16 | Cut the anchor | ✅ Done | 2026-12-25 |
-| M17 | Cluster model + cross-tier RCA | 🔲 Next (specs drafted, starting plan proposed) | — |
+| M17 | Cluster model + cross-tier RCA | 🔶 In Progress (hardening and specs) | — |
 | M18 | Operation forecasting | 📝 Outline — confirmed at M17 exit | — |
 | M19 | Agent loop | 📝 Outline — confirmed at M17 exit | — |
 
@@ -108,7 +108,7 @@ The cluster, not the instance, becomes the entity PGPulse reasons about, and RCA
 
 Specs: `docs/specs/tier-adapter.md`, `docs/specs/app-attribution.md`, `docs/specs/patroni-adapter.md` (drafts, 2026-11-04).
 
-Starting plan (proposal, 2026-12-25): [iterations/M17_00_12252026_starting-plan/M17_00_plan.md](iterations/M17_00_12252026_starting-plan/M17_00_plan.md).
+Starting plan (approved 2026-12-25, with five design decisions locked in its section 4.3): [iterations/M17_00_12252026_starting-plan/M17_00_plan.md](iterations/M17_00_12252026_starting-plan/M17_00_plan.md).
 
 Exit criteria: one cross-tier incident reproduced on the demo kit is traced to a cause outside PostgreSQL and exported; every state-changing API call leaves an audit record.
 

@@ -1,6 +1,6 @@
 # M17_00 — Starting plan for M17 (Cluster model + cross-tier RCA)
 
-**Status:** Proposal, not yet approved
+**Status:** Approved by the owner on 2026-12-25: the five decisions in section 4.3 are locked as written, and tracks A and B start in parallel
 **Date:** 2026-12-25
 **Predecessor:** M16 — Cut the anchor (completed 2026-12-25)
 **Scope source:** `docs/roadmap.md` (M17 table and exit criteria), `docs/security/REVIEW-2026-11.md` (fix list, items 7–13)
@@ -14,10 +14,10 @@ M17 has three kinds of work that can start at different times:
 | Track | What | Can start | Needs a decision first |
 |---|---|---|---|
 | A. Hardening | The three unused retention settings and security fixes 7–13 | Now | No (fix 9 and fix 7 each carry one small choice, listed in section 3) |
-| B. Specs | Write the missing cluster-entity spec, bring the three drafts up to date with M16, add two short specs | Now | Yes, five decisions in section 4.3 |
+| B. Specs | Write the missing cluster-entity spec, bring the three drafts up to date with M16, add two short specs | Now | Five decisions, made on 2026-12-25 (section 4.3) |
 | C. Build | Cluster entity, collectors, ingest, attribution, tier chains, evidence export, demo scenario | After track B is approved | — |
 
-Recommendation: start track A and track B in parallel. Track A is independent of every design question, and three of its fixes (8, 12 and 7) are things the tier-adapter endpoint must build on, so finishing them first removes rework from track C.
+Decided 2026-12-25: track A and track B start in parallel. Track A is independent of every design question, and three of its fixes (8, 12 and 7) are things the tier-adapter endpoint must build on, so finishing them first removes rework from track C.
 
 ## 2. Carried over from M16
 
@@ -72,11 +72,11 @@ The drafts are dated 2026-11-04. They need these corrections before anyone build
 - Audit and rate limiting. The drafts describe their own audit table and limiter; both should point at fix 7 and fix 8.
 - Auth facts. "Current state" sections describe auth before fixes 1–6.
 
-### 4.3 Decisions needed before building
+### 4.3 Decisions (locked 2026-12-25)
 
-These are the open questions in the drafts that block implementation. The rest can follow the proposal already written in each draft.
+These were the open questions in the drafts that blocked implementation. The owner accepted all five as proposed on 2026-12-25; the specs are to be written to them. The remaining open questions follow the proposal already written in each draft.
 
-| # | Question | Proposal |
+| # | Question | Decision |
 |---|---|---|
 | 1 | Adapter tokens add a non-human principal outside the four roles (`tier-adapter.md` Q1) | Accept: scoped, hashed, revocable tokens that can only call ingest routes, managed by `instance_management` |
 | 2 | Cluster-scoped samples: a `cluster:<id>` pseudo-instance in `metrics.instance_id`, or a `cluster_id` column (`tier-adapter.md` Q2) | The column. The pseudo-instance leaks into every query that lists instances |
@@ -102,9 +102,9 @@ Starts when the specs are approved. Each line is one iteration with its own requ
 
 C9 is the exit criterion. `deploy/demo` today has a single PostgreSQL scenario set (connection flood, lock contention, replication lag and others) and no pool, proxy or HA tier, so the demo kit has to grow before the criterion can be met. That is the largest piece of work the roadmap does not list.
 
-## 6. Proposed first three pieces of work
+## 6. First pieces of work
 
-1. Run the two carried-over verifications (fresh demo VM, live agent) and regenerate `docs/conformance/`, which dates from 2026-12-18.
+1. The owner runs the two carried-over verifications (fresh demo VM, live agent) himself. Regenerating `docs/conformance/`, which dates from 2026-12-18, is still open.
 2. A1 and A2: retention for the three settings, then the dependency upgrade with CI scanners.
 3. The cluster-entity spec, with the corrections in section 4.2 applied to the three drafts in the same pull request.
 

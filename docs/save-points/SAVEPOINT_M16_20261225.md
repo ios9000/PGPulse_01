@@ -1151,7 +1151,7 @@ Kept for the record. The lineage is archived in `docs/archive/pgam/`; nothing fu
 | M15_01 | Maintenance Forecasting (ETA + Need) | Done | 2026-03-28 |
 | MH_01 | Repository Hygiene (public-repo clean-up) | Done | 2026-09-29 |
 | M16 | Cut the anchor | Done | 2026-12-25 |
-| M17 | Cluster model + cross-tier RCA | Next (specs drafted, starting plan proposed) | -- |
+| M17 | Cluster model + cross-tier RCA | In progress (hardening and specs) | -- |
 | M18 | Operation forecasting | Outline, confirmed at M17 exit | -- |
 | M19 | Agent loop | Outline, confirmed at M17 exit | -- |
 | M15_02 | Window Feasibility + Full UI + Integrations | Superseded by M18 | -- |
@@ -1211,7 +1211,15 @@ Exit criteria: one cross-tier incident reproduced on the demo kit is traced to a
 
 Specs (drafts dated 2026-11-04, written before M16 finished): `docs/specs/tier-adapter.md`, `docs/specs/app-attribution.md`, `docs/specs/patroni-adapter.md`. They use migration numbers 020–022, which are now taken, and they depend on a cluster-entity spec that has not been written.
 
-A starting plan was proposed on 2026-12-25 and is not yet approved: `docs/iterations/M17_00_12252026_starting-plan/M17_00_plan.md`. It orders the hardening items, lists what the specs need, names five decisions the owner has to make, and notes that the demo kit has no PgBouncer, HAProxy or Patroni yet.
+The starting plan was approved by the owner on 2026-12-25: `docs/iterations/M17_00_12252026_starting-plan/M17_00_plan.md`. Hardening (the three retention settings, then fixes 11, 12, 8, 13, 10, 9 and 7, one pull request each) and spec work (a new cluster-entity spec and corrections to the three drafts) run in parallel; the build follows the specs. The demo kit has no PgBouncer, HAProxy or Patroni yet and has to grow for the exit criterion.
+
+Decisions locked on 2026-12-25 (do not re-discuss):
+
+1. Adapter tokens are a non-human principal outside the four roles, limited to ingest routes.
+2. Cluster-scoped samples use a `cluster_id` column, not a `cluster:<id>` pseudo-instance.
+3. OTLP spans are JSON only in M17; no protobuf dependency.
+4. The built-in Patroni collector bugs are fixed before reconciliation is built.
+5. Query text: only the fingerprint is stored by default.
 
 ---
 
