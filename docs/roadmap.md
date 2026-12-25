@@ -106,7 +106,7 @@ The cluster, not the instance, becomes the entity PGPulse reasons about, and RCA
 | Unused retention settings | `settings_snapshot.retention_days`, `rca.retention_days` and `playbooks.run_retention_days` were parsed but never applied. Done 2026-12-25: each has a cleanup at startup and then hourly, like the one `storage.retention_days` got in M16 (default 90 days, a negative value keeps everything, the newest settings snapshot of each instance is always kept) |
 | Security fixes, second group | Fixes 7–13 of `docs/security/REVIEW-2026-11.md`: one audit table written by every state-changing handler with real approval records, rate limiter keyed on the peer address, token versioning and refresh rotation, DSN validation, dependency upgrades with `govulncheck` and `npm audit` in CI, body-size limits and optional TLS, pooled API read connections with an effective statement timeout |
 
-Specs: `docs/specs/tier-adapter.md`, `docs/specs/app-attribution.md`, `docs/specs/patroni-adapter.md` (drafts, 2026-11-04).
+Specs: `docs/specs/cluster-entity.md` (draft, 2026-12-25), `docs/specs/tier-adapter.md`, `docs/specs/app-attribution.md`, `docs/specs/patroni-adapter.md` (drafts of 2026-11-04, revised 2026-12-25 for the five locked decisions and for M16). Not yet written: the PgBouncer and HAProxy collectors spec and the evidence export spec.
 
 Starting plan (approved 2026-12-25, with five design decisions locked in its section 4.3): [iterations/M17_00_12252026_starting-plan/M17_00_plan.md](iterations/M17_00_12252026_starting-plan/M17_00_plan.md).
 

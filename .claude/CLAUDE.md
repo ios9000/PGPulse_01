@@ -204,7 +204,7 @@ type UserStore interface {
 
 Docs: docs/iterations/M17_00_12252026_starting-plan/
   - M17_00_plan.md (starting plan, approved 2026-12-25; its section 4.3 holds five locked decisions)
-Specs: docs/specs/tier-adapter.md, docs/specs/app-attribution.md, docs/specs/patroni-adapter.md (drafts, 2026-11-04)
+Specs: docs/specs/cluster-entity.md (draft, 2026-12-25), docs/specs/tier-adapter.md, docs/specs/app-attribution.md, docs/specs/patroni-adapter.md (drafts of 2026-11-04, revised 2026-12-25)
 Status: IN PROGRESS (hardening and specs in parallel)
 
 ### What Was Just Completed
