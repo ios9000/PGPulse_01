@@ -21,6 +21,12 @@ Fix 9 of `docs/security/REVIEW-2026-11.md` (finding 1.4).
 
 ---
 
+## [M16 complete] — 2026-12-25 — Cut the anchor is closed
+
+All M16 items in `docs/roadmap.md` are done; the entries below this one describe them. Not verified in the repository and carried into M17: the demo provisioning fix on a fresh VM, and the agent OS metrics path against a live server. The starting plan for M17, approved on 2026-12-25, is in `docs/iterations/M17_00_12252026_starting-plan/M17_00_plan.md`. `docs/CODEBASE_DIGEST.md` is brought up to master `ff0c7ad`, and the M16 save point is `docs/save-points/SAVEPOINT_M16_20261225.md` (also `LATEST.md`).
+
+---
+
 ## [M16 agent default] — 2026-12-25 — the agent is the default OS metrics path
 
 ### Changed (breaking for deployments that relied on the old default)

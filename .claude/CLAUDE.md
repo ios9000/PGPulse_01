@@ -207,29 +207,27 @@ type UserStore interface {
 - All procfs/sysfs code (internal/agent/) MUST use `//go:build linux` with `//go:build !linux` stubs — dev machine is Windows, /proc does not exist
 
 ## Current Iteration
-**M15_01 — Maintenance Operation Forecasting (Foundation + ETA + Need Forecasting)**
+**M17 — Cluster model + cross-tier RCA (planning)**
 
-Docs: docs/iterations/M15_01_03282026_maintenance-forecasting/
-  - M15_01_requirements.md
-  - M15_01_design.md
-  - M15_01_team-prompt.md
-Status: IN PROGRESS
-
+Docs: docs/iterations/M17_00_12252026_starting-plan/
+  - M17_00_plan.md (starting plan, approved 2026-12-25; its section 4.3 holds five locked decisions)
+Specs: docs/specs/tier-adapter.md, docs/specs/app-attribution.md, docs/specs/patroni-adapter.md (drafts, 2026-11-04)
+Status: IN PROGRESS (hardening and specs in parallel)
 
 ### What Was Just Completed
-M12_01 — Core Desktop (Wails v3):
-- Wails v3 alpha.74 dependency (build-tag gated: `//go:build desktop`)
-- `internal/desktop/` package: app.go, tray.go, icon.go, stub.go
-- `--mode=desktop|server` flag via `cmd/pgpulse-server/desktop.go` + `desktop_stub.go`
-- Chi router as `AssetOptions.Handler` — zero frontend changes
-- System tray with show/hide toggle, status menu, severity-colored icons
-- Window close → hide to tray; 1440x900, min 1024x700
-- Standard build unchanged — no Wails symbols in binary
-- 16 files changed, 565 lines added
-Build: clean. See: docs/iterations/M12_01_03172026_core-desktop/
+M16 — Cut the anchor (completed 2026-12-25):
+- PGAM lineage archived to docs/archive/pgam/, lineage comments stripped, collectors documented by tier (docs/collectors.md)
+- Security review (docs/security/REVIEW-2026-11.md), vetting package (docs/security/VETTING.md), security fixes 1–6
+- PG 18 in the conformance set (docs/conformance/)
+- Metric naming standard (docs/metric-naming.md, internal/metrickey, migration 022)
+- Metric retention worker (storage.retention_days), EXPLAIN ANALYZE side-effect guard
+- Agent is the default OS metrics path; SQL path is opt-in
+- Docker quick start and demo provisioning fixes
+See: docs/roadmap.md, docs/CHANGELOG.md
 
 ### What's Next
-M16 — Cut the anchor (archive PGAM docs, strip lineage comments, collectors by tier, metric naming
-standardization with migration, agent as default OS path, security-vetting package, PG 18 in the
-conformance set). M12_02 (desktop UX + installer) is frozen; M15_02 is superseded by M18.
+M17 — cluster entity, PgBouncer and HAProxy collectors, tier-adapter endpoint, attribution, tier nodes
+and chains, evidence export, the three unused retention settings, security fixes 7–13.
+M18 and M19 are outlines until M17 meets its exit criteria. M12_02 is frozen; M15_02 is superseded by M18.
+Next free migration number: 023.
 See: docs/roadmap.md
