@@ -17,7 +17,7 @@ Fix 9 of `docs/security/REVIEW-2026-11.md` (finding 1.4).
 ### Notes
 - An authenticated request reads the user at most once per 15 seconds (in-memory cache). Changes made through the API apply to the next request; a change made by another server process or directly in the database is seen within 15 seconds.
 - If the user cannot be read (storage down), authenticated requests get 503, not 401.
-- Migration numbers 023 to 028 are reserved for the other M17 hardening pull requests; until they merge there is a gap before 029. Migrations apply in name order, so the gap is harmless.
+- Migration numbers 023 to 028 were reserved for the other M17 hardening pull requests, and most of them turned out to need no migration, so a gap stays before 029. Migrations apply in name order and are tracked by name, so the gap is harmless.
 
 ---
 
