@@ -403,6 +403,82 @@ instances:
 	}
 }
 
+func TestLoad_ServerLimits(t *testing.T) {
+	base := `
+instances:
+  - id: "a"
+    dsn: "postgres://u@localhost/postgres"
+`
+	t.Run("defaults", func(t *testing.T) {
+		cfg, err := Load(writeTempYAML(t, base))
+		if err != nil {
+			t.Fatalf("Load() error = %v", err)
+		}
+		s := cfg.Server
+		if s.ReadHeaderTimeout != DefaultReadHeaderTimeout || s.IdleTimeout != DefaultIdleTimeout ||
+			s.MaxHeaderBytes != DefaultMaxHeaderBytes || s.MaxBodyBytes != DefaultMaxBodyBytes ||
+			s.BulkImportMaxBodyBytes != DefaultBulkImportMaxBodyBytes || s.BulkImportMaxRows != DefaultBulkImportMaxRows {
+			t.Errorf("unexpected defaults: %+v", s)
+		}
+		if s.TLSEnabled() || s.AllowInsecureHTTP {
+			t.Errorf("TLS and allow_insecure_http must be off by default: %+v", s)
+		}
+	})
+
+	tests := []struct {
+		name    string
+		server  string
+		wantErr string
+		check   func(t *testing.T, s ServerConfig)
+	}{
+		{
+			name: "explicit values",
+			server: `
+  read_header_timeout: 5s
+  idle_timeout: 60s
+  max_header_bytes: 32768
+  max_body_bytes: 2097152
+  bulk_import_max_body_bytes: 4194304
+  bulk_import_max_rows: 50
+  tls_cert: "/etc/pgpulse/tls.crt"
+  tls_key: "/etc/pgpulse/tls.key"
+  allow_insecure_http: true`,
+			check: func(t *testing.T, s ServerConfig) {
+				if s.ReadHeaderTimeout != 5*time.Second || s.IdleTimeout != time.Minute || s.MaxHeaderBytes != 32768 ||
+					s.MaxBodyBytes != 2<<20 || s.BulkImportMaxBodyBytes != 4<<20 || s.BulkImportMaxRows != 50 ||
+					!s.TLSEnabled() || !s.AllowInsecureHTTP {
+					t.Errorf("values not loaded: %+v", s)
+				}
+			},
+		},
+		{name: "cert without key", server: `
+  tls_cert: "/etc/pgpulse/tls.crt"`, wantErr: "must be set together"},
+		{name: "key without cert", server: `
+  tls_key: "/etc/pgpulse/tls.key"`, wantErr: "must be set together"},
+		{name: "negative body limit", server: `
+  max_body_bytes: -1`, wantErr: "server.max_body_bytes"},
+		{name: "negative row cap", server: `
+  bulk_import_max_rows: -1`, wantErr: "server.bulk_import_max_rows"},
+		{name: "negative idle timeout", server: `
+  idle_timeout: -1s`, wantErr: "server.idle_timeout"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cfg, err := Load(writeTempYAML(t, "server:"+tt.server+"\n"+base))
+			if tt.wantErr != "" {
+				if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
+					t.Fatalf("Load() error = %v, want it to contain %q", err, tt.wantErr)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("Load() error = %v", err)
+			}
+			tt.check(t, cfg.Server)
+		})
+	}
+}
+
 func TestLoad_NegativeRetentionIsKept(t *testing.T) {
 	path := writeTempYAML(t, `
 instances:

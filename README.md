@@ -82,6 +82,8 @@ cp config.sample.yaml pgpulse.yml   # configs/pgpulse.example.yml is a fuller ex
 
 - **Listen address:** with a config file the server listens on `:8080` unless `server.listen` is set.
 - **Authentication:** on by default when `storage.dsn` is set. The server refuses to start until `auth.jwt_secret` has at least 32 random characters (`openssl rand -base64 32`); the example secrets and the `changeme` admin password are rejected. With `auth.enabled: false` every request is served as `super_admin`, so the server listens on loopback only: an address without a host is narrowed to `127.0.0.1`, and any other host is refused unless `--allow-remote-no-auth` is given.
+- **TLS:** plain HTTP is served on a loopback address only. To listen on any other address, set `server.tls_cert` and `server.tls_key` (PEM files; the server then speaks HTTPS only, TLS 1.2 or newer, and sends HSTS). If a reverse proxy terminates TLS in front of PGPulse, set `server.allow_insecure_http: true` or pass `--insecure-http` instead. Without one of these the server refuses to start on a non-loopback address.
+- **Request limits:** request bodies are limited to 1 MiB (`server.max_body_bytes`); the CSV instance import accepts 8 MiB and 1000 rows per request (`server.bulk_import_max_body_bytes`, `server.bulk_import_max_rows`). Larger requests get `413`.
 - **Storage:** PGPulse applies its own migrations to the `storage.dsn` database on startup.
 - **Initial admin:** when auth is on and no users exist yet, the first start creates a `super_admin` from `auth.initial_admin` and logs `created initial admin user — change password immediately`.
 
@@ -96,6 +98,7 @@ docker compose up -d --build
 ```
 
 Then open <http://localhost:8080> and sign in as `admin` with `PGPULSE_ADMIN_PASSWORD`.
+- The container serves plain HTTP (`allow_insecure_http: true` in the `configs` block). Put a TLS-terminating reverse proxy in front of it, or mount a certificate and set `tls_cert` and `tls_key`, before exposing the port beyond your machine.
 - Compose writes the server's config file from `.env`; there is no file to edit by hand. To change other settings, edit the `configs` block in `deploy/docker/docker-compose.yml`.
 - Collectors connect as `pgpulse_monitor`, a `pg_monitor` role created on first start. OS metrics are off in this setup.
 - Add your own servers under Administration → Instances, or in the `instances` list of the `configs` block.
@@ -110,6 +113,7 @@ Then open <http://localhost:8080> and sign in as `admin` with `PGPULSE_ADMIN_PAS
 | `--history DURATION` | `2h` | In-memory retention in live mode |
 | `--no-auth` | | Disable authentication. The server then listens on loopback only |
 | `--allow-remote-no-auth` | | With auth off, allow a non-loopback listen address. Every request is served as `super_admin` |
+| `--insecure-http` | | Allow plain HTTP on a non-loopback address, for a server behind a TLS-terminating reverse proxy. Same as `server.allow_insecure_http: true` |
 | `--config PATH` | `pgpulse.yml` | Config file |
 
 ### PostgreSQL user
