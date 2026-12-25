@@ -13,7 +13,7 @@ server:
 # Must be a PostgreSQL database (with TimescaleDB extension for hypertables).
 storage:
   dsn: "postgres://pgpulse:CHANGE_ME@localhost:5432/pgpulse?sslmode=prefer"
-  use_timescaledb: true  # set false for plain PostgreSQL (no hypertables)
+  use_timescaledb: true  # needs the timescaledb extension on the storage server; set false for plain PostgreSQL (the built-in default)
   retention_days: 30     # delete metric data older than this many days (-1 keeps everything)
 
 # Authentication — JWT-based auth and RBAC.

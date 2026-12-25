@@ -12,7 +12,7 @@ server:
 # Storage — leave empty for live mode (in-memory, 2h retention)
 # storage:
 #   dsn: "postgres://pgpulse:CHANGE_ME@localhost:5432/pgpulse?sslmode=disable"
-#   use_timescaledb: true
+#   use_timescaledb: true  # needs the timescaledb extension on the storage server; set false for plain PostgreSQL (the built-in default)
 #   retention_days: 30     # delete metric data older than this many days (-1 keeps everything)
 
 # Authentication — on by default as soon as storage.dsn is set, so these
@@ -41,16 +41,19 @@ instances:
     dsn: "postgres://pgpulse_monitor:CHANGE_ME@localhost:5432/postgres?sslmode=disable"
     # enabled: true
     # max_conns: 5
-    # os_metrics_method: sql   # sql, agent, disabled
+    # agent_url: "http://localhost:9187"   # pgpulse-agent on the database host
+    # os_metrics_method: agent   # agent, sql, disabled
     #   How OS metrics (CPU, memory, load, disk I/O) are collected for this instance.
-    #   Overrides the global os_metrics.method; if neither is set the default is "sql".
-    #   sql      — reads /proc/* (and /etc/hostname, /etc/os-release) on the monitored
-    #              host via pg_read_file(). The monitoring role then needs
+    #   Overrides the global os_metrics.method; if neither is set the default is "agent".
+    #   agent    — default. Polls the separate pgpulse-agent over HTTP (agent_url, port 9187).
+    #              The monitoring role needs only pg_monitor; the agent reads procfs as
+    #              its own OS user, outside PostgreSQL. Without agent_url there are no OS
+    #              metrics, unless the DSN host is the machine PGPulse runs on (Linux),
+    #              in which case local /proc is read.
+    #   sql      — explicit opt-in fallback. Reads /proc/* on the monitored host via
+    #              pg_read_file(). The monitoring role then needs
     #              pg_read_server_files plus EXECUTE on pg_read_file(text), which lets it
     #              read ANY file the postgres OS user can read (data files, configs,
     #              keys). Widest blast radius. PGPulse logs a WARN at startup in this mode.
-    #   agent    — polls the separate pgpulse-agent over HTTP (agent_url, port 9187).
-    #              The monitoring role needs only pg_monitor; the agent reads procfs as
-    #              its own OS user, outside PostgreSQL.
     #   disabled — no OS metrics; the monitoring role needs only pg_monitor.
     #   Details: docs/security/VETTING.md

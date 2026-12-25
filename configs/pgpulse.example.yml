@@ -13,7 +13,7 @@ server:
 # Must be a PostgreSQL database (with TimescaleDB extension for hypertables).
 storage:
   dsn: "postgres://pgpulse:CHANGE_ME@localhost:5432/pgpulse?sslmode=prefer"
-  use_timescaledb: true  # set false for plain PostgreSQL (no hypertables)
+  use_timescaledb: true  # needs the timescaledb extension on the storage server; set false for plain PostgreSQL (the built-in default)
   retention_days: 30     # delete metric data older than this many days (-1 keeps everything)
 
 # Authentication — JWT-based auth and RBAC.
@@ -58,12 +58,16 @@ alerting:
     tls_skip_verify: false        # skip TLS certificate verification (not recommended)
     send_timeout_seconds: 10      # per-message send timeout
 
-# OS metrics collection method (per-instance overridable).
-# "sql"      — collect via pg_read_file('/proc/*'), requires pg_read_server_files and EXECUTE on pg_read_file(text)
-# "agent"    — collect via pgpulse-agent binary (requires agent deployment)
+# OS metrics collection method (per-instance overridable with os_metrics_method).
+# "agent"    — default. Polls pgpulse-agent on the database host (set agent_url on the instance).
+#              The monitoring role needs only pg_monitor. Without agent_url an instance has no
+#              OS metrics, unless its DSN host is the machine PGPulse runs on (local /proc is read).
+# "sql"      — explicit opt-in fallback: pg_read_file('/proc/*') through the monitored server.
+#              Requires pg_read_server_files and EXECUTE on pg_read_file(text), which let the
+#              monitoring role read any file the postgres OS user can read (docs/security/VETTING.md).
 # "disabled" — no OS metrics
 os_metrics:
-  method: "sql"
+  method: "agent"
 
 # PostgreSQL instances to monitor.
 # Each instance requires a user with the pg_monitor role (never superuser).
@@ -72,6 +76,7 @@ instances:
   - id: "prod-primary"
     dsn: "postgres://pgpulse_monitor:${MONITOR_PASSWORD}@db-primary.example.com:5432/postgres?sslmode=require"
     enabled: true
+    agent_url: "http://db-primary.example.com:9187"   # pgpulse-agent on the database host (OS metrics)
     intervals:
       high:   10s    # connections, cache, wait events, locks, long transactions
       medium: 60s    # replication, statements, checkpoint, progress collectors

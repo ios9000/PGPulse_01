@@ -103,6 +103,10 @@ func validate(cfg *Config) error {
 		cfg.Storage.RetentionDays = 30
 	}
 
+	if err := cfg.ValidateOSMetrics(); err != nil {
+		return err
+	}
+
 	if err := validateAuth(cfg); err != nil {
 		return err
 	}

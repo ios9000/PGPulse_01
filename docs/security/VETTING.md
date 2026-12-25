@@ -97,7 +97,7 @@ links to postgresql.org and similar sites, which are rendered as links only and 
 | Grant | Needed for | Source |
 |---|---|---|
 | `pg_monitor` (membership) | All SQL metric collectors: `pg_stat_activity` (all sessions), replication views, `pg_stat_statements`, `pg_settings`, progress views, `pg_ls_waldir()` | `README.md:103-104`; collectors under `internal/collector/`; `pg_ls_waldir` in `internal/playbook/seed_wal.go:50` |
-| `pg_read_server_files` **and** `GRANT EXECUTE ON FUNCTION pg_read_file(text)` | `os_metrics_method: sql` (**the default**): reads `/proc/meminfo`, `/proc/uptime`, `/proc/loadavg`, `/proc/stat`, `/proc/diskstats`. Also used — regardless of `os_metrics_method` — to read `/etc/hostname` and `/etc/os-release` for the server-info panel. Both fail soft without the grants. | `internal/collector/os_sql.go:106-117`; `internal/collector/server_info.go:109-141`; default in `internal/orchestrator/runner.go:203-213` and `internal/config/config.go` (`EffectiveOSMetricsMethod`) |
+| `pg_read_server_files` **and** `GRANT EXECUTE ON FUNCTION pg_read_file(text)` | `os_metrics_method: sql` (explicit opt-in; the default is `agent`): reads `/proc/meminfo`, `/proc/uptime`, `/proc/loadavg`, `/proc/stat`, `/proc/diskstats`. Also used — regardless of `os_metrics_method` — to read `/etc/hostname` and `/etc/os-release` for the server-info panel. Both fail soft without the grants. | `internal/collector/os_sql.go:106-117`; `internal/collector/server_info.go:109-141`; default in `internal/orchestrator/runner.go:203-213` and `internal/config/config.go` (`EffectiveOSMetricsMethod`) |
 | `pg_signal_backend` | Cancel / terminate session buttons (non-superuser sessions only) | `README.md:107-108`; `internal/api/session_actions.go:94-101` |
 | `pg_stat_statements` extension created by a DBA (and listed in `shared_preload_libraries`) | Statement collectors and snapshots. PGPulse never runs `CREATE EXTENSION`. | `internal/statements/capture.go:178-189`; `docs/desktop/DESKTOP_USER_GUIDE.md:258` |
 | `SELECT` on application tables (e.g. `pg_read_all_data`) | Only if the EXPLAIN / plan-capture features must work on application queries; EXPLAIN checks table privileges. Not documented elsewhere. | `internal/api/explain.go:80`; `internal/api/plan_handlers.go:171-174` |
@@ -107,7 +107,7 @@ Minimal role for a vetted deployment (no OS metrics over SQL, no session actions
 ```sql
 CREATE ROLE pgpulse_monitor LOGIN PASSWORD '...';
 GRANT pg_monitor TO pgpulse_monitor;
--- and set os_metrics_method: agent or disabled (section 7)
+-- os_metrics_method defaults to agent; do not set it to sql (section 7)
 ```
 
 ### 2.2 Does `pg_monitor` suffice?
@@ -463,11 +463,14 @@ W3 and W5 is therefore the privilege set of the role in the DSN (section 2.3).
 ## 7. Blast radius per `os_metrics_method`
 
 The effective method per instance is: `instances[].os_metrics_method`, else global `os_metrics.method`, else
-**`sql`** (`internal/orchestrator/runner.go:203-213`; mirrored by `Config.EffectiveOSMetricsMethod` in
-`internal/config/config.go`). `pgpulse-server` logs one `WARN` line at startup naming every enabled instance that
+**`agent`** (`Config.EffectiveOSMetricsMethod` in `internal/config/config.go`, used by `resolveOSMethod` in
+`internal/orchestrator/runner.go`). The `sql` path is never chosen implicitly, exactly one path is registered per
+instance, and an unknown value is rejected at startup. An instance that resolves to `agent` without `agent_url`
+and whose DSN host is not the PGPulse machine collects no OS metrics and logs one `WARN`.
+`pgpulse-server` logs one `WARN` line at startup naming every enabled instance that
 resolves to `sql` (`WarnOSMetricsSQL` in `internal/config/config.go`, called from `main.go` after CLI overrides).
 
-| | `sql` (default) | `agent` | `disabled` |
+| | `sql` (opt-in) | `agent` (default) | `disabled` |
 |---|---|---|---|
 | Mechanism | `SELECT pg_read_file($1)` for 5 `/proc` files every 60 s through the monitored PostgreSQL connection (`internal/collector/os_sql.go:79-117`; registered at `internal/orchestrator/runner.go:109-112`) | HTTP GET to `pgpulse-agent` on the DB host, which reads procfs/sysfs as its own OS user (`internal/agent/scraper.go:22-70`; `internal/agent/osmetrics_linux.go`) | No OS collector registered |
 | Extra grants on the monitored PostgreSQL | `pg_read_server_files` **+** `EXECUTE ON pg_read_file(text)` | none beyond `pg_monitor` | none beyond `pg_monitor` |
@@ -565,7 +568,7 @@ document.
    session terminate and EXPLAIN ANALYZE (`internal/config/config.go:95`; `internal/auth/middleware.go:33-46`;
    `server.go:377-525`). Live mode cannot enable auth (`internal/config/load.go:273-275`).
 2. **No TLS on the server or agent listeners** (`main.go:644`; `internal/agent/server.go:60`).
-3. **Default `os_metrics_method: sql` needs file-read grants equivalent to reading the PostgreSQL data directory and
+3. *(Addressed in M16, December 2026: the default is now `agent`; `sql` must be set explicitly. See section 7.)* **Default `os_metrics_method: sql` needs file-read grants equivalent to reading the PostgreSQL data directory and
    key material** (section 7). The default is unchanged pending an owner decision; a startup warning is logged.
 4. **`app_admin` can get arbitrary single-statement SQL executed on monitored servers** through playbooks; unknown
    tier strings bypass all gating; approval endpoints do not gate execution (section 6.3).

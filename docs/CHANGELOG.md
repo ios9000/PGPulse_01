@@ -1,3 +1,16 @@
+## [M16 agent default] — 2026-12-25 — the agent is the default OS metrics path
+
+### Changed (breaking for deployments that relied on the old default)
+- **`os_metrics.method` now defaults to `agent`.** OS metrics over SQL (`pg_read_file()` on `/proc`) run only where `os_metrics.method: sql` or an instance's `os_metrics_method: sql` is written in the config. A deployment that never set the method and has no agent loses OS metrics after the upgrade until it sets `agent_url` or opts in to `sql`; the server logs a warning naming each such instance.
+- **One OS path per instance.** `sql` no longer also scrapes an agent when `agent_url` is set, and `disabled` no longer collects from an agent or from local `/proc`.
+- An unknown `os_metrics.method` or `os_metrics_method` value stops the server at startup instead of silently collecting nothing.
+
+### Docs and configuration
+- Example configs, README, `docs/security/VETTING.md`, `docs/collectors.md` and the desktop setup guide describe `agent` as the default and `sql` as the opt-in fallback.
+- `storage.use_timescaledb`: the example configs and Docker Compose keep `true` and now say it needs the extension; `configs/pgpulse.yml` keeps `false` and is marked as a plain-PostgreSQL development config; the desktop setup guide no longer claims the built-in default is `true` (it is `false`).
+
+---
+
 ## [M16 metric naming] — 2026-12-24 — one naming standard for metric keys
 
 The standard is in `docs/metric-naming.md`: the tier comes first (`pg.`, `os.`, `cluster.`), and the last segment carries its unit in one spelling. This closes the naming question parked in MW_01.

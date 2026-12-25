@@ -185,9 +185,9 @@ export function OSMetricsSection({ instanceId }: OSMetricsSectionProps) {
       <div className="rounded-lg border border-pgp-border bg-pgp-bg-card p-4">
         <h3 className="mb-3 text-sm font-medium text-pgp-text-secondary">OS Metrics</h3>
         <div className="rounded-md bg-pgp-bg-secondary px-4 py-3 text-sm text-pgp-text-muted">
-          No OS metrics available. Enable{' '}
-          <code className="rounded bg-pgp-bg-card px-1">os_metrics_method: sql</code> in configuration
-          or deploy pgpulse-agent.
+          No OS metrics available. Deploy pgpulse-agent on the database host and set{' '}
+          <code className="rounded bg-pgp-bg-card px-1">agent_url</code> for this instance, or opt in to{' '}
+          <code className="rounded bg-pgp-bg-card px-1">os_metrics_method: sql</code> in configuration.
         </div>
       </div>
     )
