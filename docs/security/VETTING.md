@@ -59,7 +59,7 @@ if configured, Patroni/etcd cluster membership (`internal/cluster/patroni/provid
 | `pgpulse-agent` (`instances[].agent_url`) | when `agent_url` is set | `internal/agent/scraper.go:22-70`, `internal/collector/os.go:44`, `internal/api/os.go:30`, `:66` | Plain HTTP GET, no auth header, 10 s timeout. |
 | Patroni REST (`patroni_url`), etcd HTTP (`etcd_endpoints`) | when configured | `internal/cluster/patroni/rest.go:23-162`, `internal/cluster/etcd/http.go:23-129` | No auth, no client certificates. |
 | SMTP (`alerting.email`) | when alerting with the `email` channel is enabled | `internal/alert/notifier/email.go:60-100` | Opportunistic STARTTLS — skipped if the server does not offer it (`:74`); `tls_skip_verify` option (`:77`); PLAIN auth (`:86`). |
-| Any PostgreSQL DSN supplied in a request body | `POST /api/v1/instances/{id}/test` | `internal/api/instances_crud.go:308-360` | Connects to the caller-supplied host/port and returns the driver error text — usable for internal port probing. |
+| Any PostgreSQL DSN supplied in a request body | `POST /api/v1/instances/{id}/test` | `internal/api/instances_crud.go` (`handleTestConnection`), `internal/api/dsn_validate.go` | Connects to the caller-supplied TCP host/port. The DSN is rebuilt from an allow-list (host, port, user, password, dbname, sslmode); Unix sockets and file-reading parameters are refused; the answer is a category (`ok`, `unreachable`, `auth_failed`, `tls_failed`, `failed`), not the driver error. The category still tells a caller with `instance_mgmt` whether a port is open. |
 
 No webhook, Slack, Telegram, PagerDuty, telemetry or update-check client exists: `internal/alert/notifier/` contains
 only `email.go`, and the only HTTP clients are the agent, Patroni and etcd clients listed above.
@@ -587,7 +587,7 @@ document.
     token is accepted as a refresh token (`internal/auth/jwt.go:125-141`; `main.go:465-467`).
 14. **Tokens are not revocable**; role changes and deactivation take effect only at token expiry
     (`internal/auth/middleware.go:70-82`).
-15. **`POST /instances/{id}/test` connects to arbitrary hosts** from the request body (`internal/api/instances_crud.go:308-360`).
+15. **`POST /instances/{id}/test` connects to caller-chosen TCP hosts** from the request body (`internal/api/instances_crud.go`). Since security fix 10 the DSN is validated and only an outcome category is returned, but there is no allow-list of networks, so the endpoint still shows whether a port is reachable.
 16. **Retention not enforced** for `metrics`, `rca_incidents`, `playbook_runs`, `settings_snapshots`, and by default
     `query_plans` (section 5.3).
 17. **Statement text is persisted** in `pgss_snapshot_entries` and `query_plans` (section 5.2).
