@@ -67,24 +67,13 @@ func (s *APIServer) handleReplication(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	conn, err := s.connProvider.ConnFor(r.Context(), instanceID)
-	if err != nil {
-		s.logger.ErrorContext(r.Context(), "failed to get connection for replication",
-			"instance_id", instanceID, "error", err)
-		writeError(w, http.StatusBadGateway, "connection_error",
-			"failed to connect to instance")
+	// Pooled connection; its statement_timeout is 5 s.
+	pc, ok := s.acquireReadConn(w, r, instanceID, "replication")
+	if !ok {
 		return
 	}
-	defer func() { _ = conn.Close(r.Context()) }()
-
-	// Set statement timeout.
-	if _, err := conn.Exec(r.Context(), "SET LOCAL statement_timeout = '5s'"); err != nil {
-		s.logger.ErrorContext(r.Context(), "failed to set statement_timeout",
-			"instance_id", instanceID, "error", err)
-		writeError(w, http.StatusInternalServerError, "internal_error",
-			"failed to configure connection")
-		return
-	}
+	defer pc.Release()
+	conn := pc.Conn()
 
 	// Check if primary or replica.
 	var isRecovery bool

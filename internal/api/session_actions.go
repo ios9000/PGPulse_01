@@ -53,6 +53,10 @@ func (s *APIServer) handleSessionAction(w http.ResponseWriter, r *http.Request, 
 
 	conn, err := s.connProvider.ConnFor(ctx, instanceID)
 	if err != nil {
+		if isInstanceBusy(err) {
+			writeInstanceBusy(w)
+			return
+		}
 		s.logger.ErrorContext(ctx, "failed to get connection for session action",
 			"instance_id", instanceID, "error", err)
 		writeError(w, http.StatusBadGateway, "connection_error", "failed to connect to instance")

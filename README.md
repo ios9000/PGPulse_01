@@ -129,6 +129,12 @@ GRANT EXECUTE ON FUNCTION pg_read_file(text) TO pgpulse_monitor;
 GRANT pg_signal_backend TO pgpulse_monitor;
 ```
 
+PGPulse holds a bounded number of connections per monitored instance: the collector pool (`instances[].max_conns`, default 5), two connections per database for the per-database collectors, two for `pg_stat_statements` snapshots, and at most five for the API (a read pool of three and two dedicated connections). When the API connections are all in use, the request gets `503` with `Retry-After` instead of a new connection. As a backstop on the server side, cap the role, sized for the number of databases you monitor:
+
+```sql
+ALTER ROLE pgpulse_monitor CONNECTION LIMIT 20;
+```
+
 `pg_monitor` alone is enough for every PostgreSQL metric. With `os_metrics.method: sql` but without the two file-read grants PGPulse logs one warning per instance, reports no OS metrics over SQL, and checks again every 10 minutes, so a grant added later is picked up without a restart. The [conformance matrix](docs/conformance/README.md) records this for PostgreSQL 14 to 18.
 
 OS metrics come from the Linux agent by default (`os_metrics.method: agent`): run `cmd/pgpulse-agent` on the database host and set the instance's `agent_url`. An instance without `agent_url` has no OS metrics, unless PostgreSQL runs on the same Linux machine as PGPulse, and the server logs a warning naming it. Where no agent can be installed, `os_metrics.method: sql` (or `os_metrics_method: sql` on one instance) opts in to reading `/proc` through PostgreSQL, which needs the two file-read grants above.

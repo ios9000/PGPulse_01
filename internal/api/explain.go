@@ -181,6 +181,10 @@ func (s *APIServer) handleExplain(w http.ResponseWriter, r *http.Request) {
 
 	conn, err := s.connProvider.ConnForDB(ctx, instanceID, req.Database)
 	if err != nil {
+		if isInstanceBusy(err) {
+			writeInstanceBusy(w)
+			return
+		}
 		s.logger.ErrorContext(ctx, "failed to connect for explain",
 			"instance_id", instanceID, "database", req.Database, "error", err)
 		writeError(w, http.StatusBadGateway, "connection_error",

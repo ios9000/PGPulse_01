@@ -54,7 +54,7 @@ if configured, Patroni/etcd cluster membership (`internal/cluster/patroni/provid
 
 | Destination | When | Source | Authentication / TLS |
 |---|---|---|---|
-| Each monitored PostgreSQL (`instances[].dsn`) | always; one pool per instance (`application_name=pgpulse_collector`, `max_conns` default 5), per-database pools of 2, a pg_stat_statements pool of 2, plus a fresh connection per API / playbook action (`application_name=pgpulse_api`) | `internal/orchestrator/runner.go:36-46`, `internal/orchestrator/orchestrator.go:195-245`, `internal/orchestrator/db_runner.go:247`, `main.go:765-820`, `internal/config/load.go:203-204` | Whatever the DSN specifies. pgx's default `sslmode=prefer` does not verify certificates. `--target-host` hard-codes `sslmode=disable` (`main.go:715`). |
+| Each monitored PostgreSQL (`instances[].dsn`) | always; one pool per instance (`application_name=pgpulse_collector`, `max_conns` default 5), per-database pools of 2, a pg_stat_statements pool of 2, plus, for the API (`application_name=pgpulse_api`), a read pool of at most 3 with `statement_timeout=5s` and at most 2 dedicated connections for playbook steps, EXPLAIN, plan capture and per-database reads | `internal/orchestrator/runner.go:36-46`, `internal/orchestrator/apiconn.go`, `internal/orchestrator/db_runner.go:247`, `main.go:765-820`, `internal/config/load.go:203-204` | Whatever the DSN specifies. pgx's default `sslmode=prefer` does not verify certificates. `--target-host` hard-codes `sslmode=disable` (`main.go:715`). |
 | PGPulse storage PostgreSQL (`storage.dsn`) | when configured | `internal/storage/pool.go:19-28` | Per DSN. |
 | `pgpulse-agent` (`instances[].agent_url`) | when `agent_url` is set | `internal/agent/scraper.go:22-70`, `internal/collector/os.go:44`, `internal/api/os.go:30`, `:66` | Plain HTTP GET, no auth header, 10 s timeout. |
 | Patroni REST (`patroni_url`), etcd HTTP (`etcd_endpoints`) | when configured | `internal/cluster/patroni/rest.go:23-162`, `internal/cluster/etcd/http.go:23-129` | No auth, no client certificates. |
@@ -615,7 +615,7 @@ document.
 17. **Statement text is persisted** in `pgss_snapshot_entries` and `query_plans` (section 5.2).
 18. **Environment overrides cannot set keys containing `_`** (e.g. `auth.jwt_secret`), which pushes secrets into the
     YAML file; `${VAR}` is not expanded (`internal/config/load.go:42-45`).
-19. **Read handlers' `SET LOCAL statement_timeout` is issued outside a transaction**, so it has no effect and those
+19. *(Addressed by security fix 13, December 2026: these reads use pooled connections whose `statement_timeout` is 5 s as a startup parameter.)* **Read handlers' `SET LOCAL statement_timeout` is issued outside a transaction**, so it has no effect and those
     live reads run without a statement timeout (`internal/api/activity.go:69`, `:162`;
     `internal/api/handler_statements.go:112`; `internal/api/handler_locks.go:81`; `internal/api/replication.go:81`).
 20. **Default `max_conns` is 5** per instance plus uncapped per-request API connections, above the project rule of
