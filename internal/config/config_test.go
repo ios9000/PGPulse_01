@@ -91,6 +91,15 @@ instances:
 	if cfg.Storage.RetentionDays != 30 {
 		t.Errorf("RetentionDays = %d, want 30", cfg.Storage.RetentionDays)
 	}
+	if cfg.SettingsSnapshot.RetentionDays != 90 {
+		t.Errorf("SettingsSnapshot.RetentionDays = %d, want 90", cfg.SettingsSnapshot.RetentionDays)
+	}
+	if cfg.RCA.RetentionDays != 90 {
+		t.Errorf("RCA.RetentionDays = %d, want 90", cfg.RCA.RetentionDays)
+	}
+	if cfg.Playbooks.RunRetentionDays != 90 {
+		t.Errorf("Playbooks.RunRetentionDays = %d, want 90", cfg.Playbooks.RunRetentionDays)
+	}
 	inst := cfg.Instances[0]
 	if inst.Enabled == nil || !*inst.Enabled {
 		t.Errorf("Enabled: want non-nil true, got %v", inst.Enabled)
@@ -391,5 +400,32 @@ instances:
 	}
 	if cfg.Storage.RetentionDays != -1 {
 		t.Errorf("RetentionDays = %d, want -1", cfg.Storage.RetentionDays)
+	}
+}
+
+func TestLoad_NegativeRetentionIsKept(t *testing.T) {
+	path := writeTempYAML(t, `
+instances:
+  - id: "minimal"
+    dsn: "postgres://user:pass@localhost/postgres"
+settings_snapshot:
+  retention_days: -1
+rca:
+  retention_days: -1
+playbooks:
+  run_retention_days: -1
+`)
+	cfg, err := Load(path)
+	if err != nil {
+		t.Fatalf("Load() error = %v", err)
+	}
+	if cfg.SettingsSnapshot.RetentionDays != -1 {
+		t.Errorf("SettingsSnapshot.RetentionDays = %d, want -1", cfg.SettingsSnapshot.RetentionDays)
+	}
+	if cfg.RCA.RetentionDays != -1 {
+		t.Errorf("RCA.RetentionDays = %d, want -1", cfg.RCA.RetentionDays)
+	}
+	if cfg.Playbooks.RunRetentionDays != -1 {
+		t.Errorf("Playbooks.RunRetentionDays = %d, want -1", cfg.Playbooks.RunRetentionDays)
 	}
 }

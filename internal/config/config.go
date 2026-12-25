@@ -194,7 +194,10 @@ type SettingsSnapshotConfig struct {
 	Enabled           bool          `koanf:"enabled"`
 	ScheduledInterval time.Duration `koanf:"scheduled_interval"`
 	CaptureOnStartup  bool          `koanf:"capture_on_startup"`
-	RetentionDays     int           `koanf:"retention_days"`
+	// RetentionDays is how many days of settings snapshots to keep. 0 means
+	// the default (90); a negative value disables deletion. The newest
+	// snapshot of each instance is never deleted.
+	RetentionDays int `koanf:"retention_days"`
 }
 
 // MLMetricConfig defines a single metric to track with ML anomaly detection.
@@ -298,6 +301,8 @@ type PlaybooksConfig struct {
 	DefaultStatementTimeout int           `koanf:"default_statement_timeout"`
 	DefaultLockTimeout      int           `koanf:"default_lock_timeout"`
 	ResultRowLimit          int           `koanf:"result_row_limit"`
+	// RunRetentionDays is how many days of playbook runs to keep. 0 means the
+	// default (90); a negative value disables deletion.
 	RunRetentionDays        int           `koanf:"run_retention_days"`
 	ImplicitFeedbackWindow  time.Duration `koanf:"implicit_feedback_window"`
 }

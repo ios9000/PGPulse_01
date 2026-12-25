@@ -33,6 +33,8 @@ Line counts are `wc -l`. SQL migrations are in `internal/storage/migrations/` (0
 | desktop_stub.go | 24 | No-op stub for non-desktop builds |
 | main.go | 952 | Server binary entrypoint — CLI flags, listen policy, wires all components together |
 | main_test.go | 78 | Tests for the placeholder admin password check |
+| retention.go | 63 | startRetention / runRetention — row retention worker (startup, then hourly) for settings snapshots, RCA incidents and playbook runs |
+| retention_test.go | 78 | Tests for the row retention worker |
 
 ### internal/agent/
 | File | Lines | Purpose |
@@ -1842,7 +1844,7 @@ A default of `0` or `""` means the loader sets none and the component receives t
 | settings_snapshot.enabled | bool | false | settings/ | Enable settings snapshots |
 | settings_snapshot.scheduled_interval | duration | 0 | settings/snapshot.go | Snapshot interval |
 | settings_snapshot.capture_on_startup | bool | false | settings/snapshot.go | Capture on startup |
-| settings_snapshot.retention_days | int | 0 | — | Snapshot retention — **parsed but has no effect** |
+| settings_snapshot.retention_days | int | 90 | settings/store.go | Snapshot retention in days; the newest snapshot per instance is kept; a negative value keeps everything |
 | statement_snapshots.enabled | bool | false | statements/ | Enable PGSS snapshots |
 | statement_snapshots.interval | duration | 30m | statements/capture.go | Capture interval |
 | statement_snapshots.retention_days | int | 30 | statements/pgstore.go | Snapshot retention |
@@ -1870,7 +1872,7 @@ A default of `0` or `""` means the loader sets none and the component receives t
 | rca.lookback_window | duration | 30m | rca/engine.go | Analysis lookback window |
 | rca.auto_trigger_severity | string | "critical" | rca/trigger.go | Min alert severity for auto-trigger |
 | rca.max_incidents_per_hour | int | 10 | — | Rate limit for auto-triggered incidents — **parsed but has no effect** |
-| rca.retention_days | int | 90 | — | Incident retention — **parsed but has no effect** |
+| rca.retention_days | int | 90 | rca/pgstore.go | Incident retention in days; a negative value keeps everything |
 | rca.max_traversal_depth | int | 5 | rca/engine.go | Max graph traversal depth |
 | rca.max_candidate_chains | int | 5 | rca/engine.go | Max chains to evaluate |
 | rca.max_metrics_per_run | int | 50 | rca/engine.go | Max metrics per analysis run |
@@ -1886,7 +1888,7 @@ A default of `0` or `""` means the loader sets none and the component receives t
 | playbooks.default_statement_timeout | int | 5 | — | Default SQL statement timeout in seconds; steps use their own timeout_seconds or 5s — **parsed but has no effect** |
 | playbooks.default_lock_timeout | int | 5 | — | Default SQL lock timeout in seconds; the executor uses a fixed 5s — **parsed but has no effect** |
 | playbooks.result_row_limit | int | 100 | playbook/executor.go | Max result rows per step |
-| playbooks.run_retention_days | int | 90 | — | Run history retention — **parsed but has no effect** |
+| playbooks.run_retention_days | int | 90 | playbook/pgstore.go | Run history retention in days; a negative value keeps everything |
 | playbooks.implicit_feedback_window | duration | 5m | playbook/feedback_worker.go | Window for implicit feedback collection |
 | maintenance_forecast.enabled | bool | false | forecast/ | Enable maintenance forecasting |
 | maintenance_forecast.eta_window_size | int | 10 | forecast/eta.go | WMA sample window size |
