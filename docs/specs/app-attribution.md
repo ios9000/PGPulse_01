@@ -1,9 +1,27 @@
 # Spec — Application Attribution and Trace Context
 
-**Milestone:** M17 — Cluster as the first-class entity
+**Milestone:** M17 — Cluster model + cross-tier RCA
 **Status:** Draft for review
-**Date:** 2026-11-04
-**Depends on:** `docs/specs/tier-adapter.md` (ingest envelope, adapter tokens, `ext_events`)
+**Date:** 2026-11-04, revised 2026-12-25
+**Depends on:** `docs/specs/tier-adapter.md` (ingest envelope, adapter tokens, `ext_events`), `docs/specs/cluster-entity.md` (cluster id, components for proxy and pooler addresses)
+**Build iteration:** C6 in `docs/iterations/M17_00_12252026_starting-plan/M17_00_plan.md`. Stage 1 is §4.1 to §4.4 and needs no ingest endpoint. Stage 2 is spans (§4.5, §4.6) and needs C4.
+
+---
+
+## Revision of 2026-12-25
+
+The draft of 2026-11-04 predates M16. This revision applies two decisions
+locked on 2026-12-25 and brings the text up to `master` at `ff0c7ad`.
+
+| Change | Where |
+|---|---|
+| **Decided:** query text is not stored by default; only the fingerprint is | §4.2, §4.5, §6.5, §9 question 1 |
+| **Decided:** OTLP spans are accepted as JSON only in M17; no protobuf dependency | §4.5, §9 question 3 |
+| The `pg.app.*` keys are checked against the M16 naming standard and must be added to the key catalog | §4.1 |
+| Migration number removed; 022 is taken | §6.3 |
+| The evidence export gets its own spec; §6.2 keeps the attribution fields only | §6.2 |
+| Proxy and pooler addresses resolve through `cluster_components` | §4.6 |
+| Test matrix is PG 14 to 18 | §8 |
 
 ---
 
@@ -33,7 +51,8 @@ transaction" or "a connection spike". Three sources, in increasing precision:
 - No per-execution attribution from `pg_stat_statements`: it aggregates by
   `queryid` and cannot attribute individual executions. That is a PostgreSQL
   property, not a gap to engineer around.
-- No storage of raw query text with literals by default.
+- No storage of query text by default, with or without literals. The
+  fingerprint is what is stored (decided 2026-12-25; §4.2).
 
 ## 3. Current state (what the code has today)
 
@@ -80,8 +99,15 @@ fingerprint join builds on.
   UUIDs embedded in names) are normalized by configurable regexes
   (`attribution.app_name_rewrites`, default strips trailing `-<hex{8,}>` and
   `-<digits>`), so Kubernetes pod-suffixed names collapse to the deployment.
-- Version gate: none needed (all columns exist in PG 14+). Uses the existing 5 s
-  statement timeout.
+- Version gate: none needed (all columns exist in PG 14 to 18). Uses the
+  existing 5 s statement timeout.
+- **Naming.** The five keys follow `docs/metric-naming.md`: tier `pg.`, area
+  `app`, counts with no suffix, the one duration ending in `_seconds`. They are
+  added to `internal/metrickey/catalog.go` and to `docs/collectors.md` (tier
+  `session`) in the same pull request as the collector; the catalog tests fail
+  otherwise. The label is `app`, not `app_name`: the replication keys already
+  use `app_name` for a standby's raw `application_name`, and `app` here is a
+  rewritten, capped value that includes `(none)` and `(other)`.
 
 ### 4.2 Activity sampler (new collector) — trace context from live sessions
 
@@ -105,8 +131,19 @@ LIMIT $1
   `on`, or `auto` with `pg_stat_statements` loaded. If null, the sample still
   stores a PGPulse fingerprint (§4.4).
 - The raw `query` text is parsed in the collector and **discarded**; only the
-  parsed comment tags, trace context and fingerprint are stored (see §4.3 and
-  `attribution.store_query_text`, default `false`).
+  parsed comment tags, trace context and fingerprint are stored (§4.3, §4.4).
+  **Decided 2026-12-25:** this is the default for every deployment.
+  `attribution.store_query_text` stays as an opt-in, default `false`. When an
+  operator turns it on:
+  - the server logs a warning at startup that query text, which can contain
+    literals and personal data, is being stored;
+  - the text is kept in `activity_samples.query_text` only, truncated to
+    `track_activity_query_size`, and follows that table's 14-day retention;
+  - it is returned by the API only to callers holding `instance_management`,
+    and it is never part of an evidence export. Finding 2.5 of
+    `docs/security/REVIEW-2026-11.md` is that raw query text is visible to
+    every role elsewhere in the API; this feature does not add to it.
+  Span query text (§4.5) is never stored, whatever the setting.
 - Samples of the same `(pid, backend_start, query_start)` across cycles are
   stored once, with `last_seen_at` updated.
 
@@ -202,7 +239,7 @@ include `span`, tier `app`):
 | `db_system` | yes, must be `postgresql` | `db.system.name` (or legacy `db.system`) |
 | `db_namespace` | no | `db.namespace` (database name) |
 | `server_address`, `server_port` | no | `server.address`, `server.port` — used to resolve the instance |
-| `query_text` | no | `db.query.text` (or legacy `db.statement`) — fingerprinted on arrival, then discarded unless `store_query_text` |
+| `query_text` | no | `db.query.text` (or legacy `db.statement`) — fingerprinted on arrival, then discarded. Not stored even when `store_query_text` is on; `ext_spans` has no column for it |
 | `query_summary` | no | `db.query.summary` |
 | `operation` | no | `db.operation.name` |
 
@@ -213,6 +250,29 @@ only spans with `kind = SPAN_KIND_CLIENT` and a PostgreSQL `db.system(.name)`;
 everything else is counted as `dropped_non_db` in the response. Customers should
 filter and sample in the Collector (filter processor on `db.system.name`, tail
 sampling on latency/errors) — PGPulse documents a reference Collector config.
+
+**JSON only (decided 2026-12-25).** M17 does not take the
+`go.opentelemetry.io/proto/otlp` dependency and does not decode protobuf.
+
+- The route accepts `Content-Type: application/json` and answers anything else,
+  including `application/x-protobuf` (the `otlphttp` exporter's default), with
+  `415` and a body that names the exporter setting to change
+  (`encoding: json`). A silent failure here would look like "PGPulse receives
+  nothing", so the message is part of the contract.
+- The OTLP/JSON body is decoded with `encoding/json` into structs written for
+  the fields in the table above. Per the OTLP specification, trace and span ids
+  in JSON are hex strings, 64-bit integers may arrive as strings, enum values
+  may arrive as numbers or names, and unknown fields are ignored; the decoder
+  follows those four rules and has a test for each.
+- The response is the OTLP JSON `ExportTraceServiceResponse`, with
+  `partialSuccess.rejectedSpans` and an `errorMessage` when spans were refused,
+  so the Collector's own retry and logging behave normally.
+- The body limit and the gzip rule are the ones in `tier-adapter.md` §5.1.
+- There is no OTLP/gRPC listener.
+
+Spans are the last of the three sources to be built (stage 2 of C6) and the
+one the M17 exit criterion needs least. Protobuf can be added later behind the
+same route without changing anything stored.
 
 Deploy and restart events use the normal event item: tier `app`, kinds
 `deploy.started`, `deploy.finished`, `deploy.rolled_back`, `app.restart`, with
@@ -234,9 +294,11 @@ are a sample, not a census; attribution reports coverage (§4.6).
   joins need no tolerance. Fingerprint joins use the snapshot interval
   ± `max(2 s, |ext.time.ntp.offset_seconds| of the app host if known)`.
 - **Instance resolution:** `server_address` matched to instance host (and port),
-  then to any HAProxy/PgBouncer address registered in the cluster (the span sees
-  the proxy, not the backend); a proxy address resolves to the **cluster**, and
-  then to the primary for writes, unknown for reads.
+  then to the cluster's registered components (`cluster_components`:
+  PgBouncer, HAProxy and fixed endpoints; `cluster-entity.md` §5.1), because
+  the span sees the proxy, not the backend. A component address resolves to the
+  **cluster**; a component with `role = write` then resolves to the cluster's
+  current leader, and any other component leaves the instance unknown.
 - Every attributed fact carries `attribution_method` (`exact`, `fingerprint`,
   `comment`, `comment_first_seen`, `application_name`) and, for fingerprint
   joins, `coverage` = spans seen / `pg_stat_statements` calls in the interval.
@@ -285,9 +347,13 @@ Ref         string       `json:"ref,omitempty"`   // shared with tier-adapter.md
 
 ### 6.2 Evidence export fields
 
-A new `GET /api/v1/rca/incidents/{incidentId}/evidence` (permission `view_all`,
-`format=json|ndjson`) returns one record per timeline event for attaching to
-tickets and postmortems:
+The evidence export is its own M17 item (iteration C8) and gets its own spec
+for the bundle layout, redaction and who may export; the M17 plan lists that
+spec as not yet written. What this spec fixes is the set of attribution fields
+each exported timeline event carries. The draft's route,
+`GET /api/v1/rca/incidents/{incidentId}/evidence` (permission `view_all`,
+`format=json|ndjson`), stands as the proposal until that spec replaces it. One
+record per timeline event:
 
 | Field | Description |
 |---|---|
@@ -297,14 +363,18 @@ tickets and postmortems:
 | `metric_key`, `value`, `baseline`, `z_score`, `strength` | Numeric evidence |
 | `service`, `service_version`, `application_name`, `route`, `controller`, `action` | Who |
 | `trace_id`, `span_id`, `trace_link` | Trace context; `trace_link` built from `attribution.trace_url_template` (e.g. `https://tempo.example.internal/trace/{trace_id}`) |
-| `queryid`, `fingerprint`, `query_summary` | What (never literal SQL) |
+| `queryid`, `fingerprint`, `query_summary` | What. Never query text, including when `store_query_text` is on |
 | `pid`, `usename`, `datname`, `backend_start`, `xact_start` | Session identity (from activity samples) |
 | `attribution_method`, `coverage` | How sure |
 | `source`, `adapter_id`, `ref` | Provenance for ingested evidence |
 
-### 6.3 Migration sketch — `022_app_attribution.sql`
+### 6.3 Migration sketch — `NNN_app_attribution.sql`
 
-(Numbering follows `tier-adapter.md`: 020 clusters, 021 external ingest.)
+`NNN` is the next free number when the pull request is merged; the draft's 022
+is taken (`022_metric_naming_units.sql`). The file must sort after the clusters
+migration. `ext_spans` belongs to stage 2: if stage 1 ships alone, the file
+holds `activity_samples` and `statement_fingerprints` and a second file adds
+`ext_spans` with stage 2.
 
 ```sql
 CREATE TABLE IF NOT EXISTS activity_samples (
@@ -327,7 +397,7 @@ CREATE TABLE IF NOT EXISTS activity_samples (
     trace_id           TEXT,
     span_id            TEXT,
     trace_context_stale BOOLEAN NOT NULL DEFAULT false,
-    query_text         TEXT,                          -- only when store_query_text = true
+    query_text         TEXT,                          -- NULL unless store_query_text = true (off by default)
     PRIMARY KEY (instance_id, pid, backend_start, query_start, first_seen_at)
 );
 CREATE INDEX IF NOT EXISTS idx_activity_samples_time ON activity_samples (instance_id, first_seen_at DESC);
@@ -372,7 +442,7 @@ CREATE TABLE IF NOT EXISTS statement_fingerprints (
 CREATE INDEX IF NOT EXISTS idx_stmt_fp ON statement_fingerprints (instance_id, fingerprint);
 ```
 
-`022_app_attribution_timescaledb.sql` (conditional, same mechanism as
+`NNN_app_attribution_timescaledb.sql` (conditional, same number, same mechanism as
 `tier-adapter.md` §7.3) converts `activity_samples` (on `first_seen_at`) and
 `ext_spans` (on `start_at`) to hypertables. Span idempotency is the primary key:
 re-sent spans are `duplicate`.
@@ -386,14 +456,18 @@ re-sent spans are `duplicate`.
 | `statement_fingerprints` | rows not updated for 30 days | — |
 | `pg.app.*` metrics | `storage.retention_days` | — |
 
+A negative value keeps everything, as for `storage.retention_days`; the
+cleanups follow the retention worker pattern from M16.
+
 Incidents copy attribution into `timeline_json`, so evidence survives purges.
+The copy holds the fields of §6.1 and never query text.
 
 ### 6.5 Configuration
 
 ```yaml
 attribution:
   enabled: true
-  store_query_text: false
+  store_query_text: false        # fingerprint only; see §4.2 before turning on
   max_activity_rows: 200
   top_apps: 20
   app_name_rewrites: ["-[0-9a-f]{8,}$", "-[0-9]+$"]
@@ -436,15 +510,24 @@ No OS access, no superuser, `rds_superuser` can grant `pg_monitor`.
 - Span validation: non-DB spans dropped, wrong `db.system`, bad IDs, OTLP JSON
   decoding of resource/scope/span attributes, legacy vs current semantic
   convention attribute names.
+- OTLP JSON rules: hex ids, 64-bit integers as strings, enums as numbers and as
+  names, unknown fields ignored; `application/x-protobuf` answered with `415`
+  and the hint; partial success response shape.
+- Query text: with the default config no code path writes `query_text` (the
+  collector, the span path, the incident copy, the export); with the option on,
+  only `activity_samples.query_text` is written.
+- Key catalog: the five `pg.app.*` keys are catalogued and pass the naming rules.
 - Join logic: exact join; fingerprint one-to-many → `ambiguous`; share
   calculation; proxy address → cluster; clock-skew tolerance widening.
 - RCA: each new chain on recorded fixtures; deploy-strength boost only when the
   regressed `queryid` is attributed to the deployed service.
 
 **Auth:** span endpoints follow the tier-adapter auth matrix; evidence export:
-unauthenticated 401, valid `app_admin` 200 (`view_all`), expired 401.
+unauthenticated 401, valid `app_admin` 200 (`view_all`), expired 401. Stored
+query text, when the option is on: `app_admin` and `roles_admin` do not receive
+the field, `dba` does.
 
-**Integration (`//go:build integration`, PG 14–17):** a test client opens
+**Integration (`//go:build integration`, PG 14–18):** a test client opens
 sessions with `application_name` and sqlcommenter comments (simple and extended
 protocol), holds an idle-in-transaction session, and opens 50 connections in a
 burst; assert `pg.app.*` metrics, activity samples, parsed tags, stale detection
@@ -461,14 +544,13 @@ other roles' query text; without `pg_monitor` it degrades to
 
 ## 9. Open questions
 
-1. **Query text privacy.** Is `store_query_text: false` (fingerprint only) the
-   right default for all deployments, or should `query_summary`-style text with
-   literals stripped be stored by default for readability?
+1. **Query text privacy.** *Decided 2026-12-25:* fingerprint only by default
+   (§4.2). Still open, and not blocking: whether a literal-stripped
+   `query_summary`-style text should be offered as a middle setting later.
 2. **Fingerprint vs `libpg_query`.** The hand-written tokenizer avoids cgo but
    is less exact than libpg_query's fingerprint. Acceptable for M17?
-3. **OTLP protobuf.** The OTel Collector's `otlphttp` exporter defaults to
-   protobuf. JSON-only means a config change on the customer side; protobuf
-   adds the `go.opentelemetry.io/proto/otlp` dependency.
+3. **OTLP protobuf.** *Decided 2026-12-25:* JSON only in M17 (§4.5). The
+   customer sets `encoding: json` on the exporter.
 4. **Service identity.** When `application_name`, the comment `service` tag and
    the span `service.name` disagree, which wins? Proposal: span > comment >
    `application_name`, with all three shown.

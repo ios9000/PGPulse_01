@@ -1,9 +1,31 @@
 # Spec — Tier Adapter: Ingesting External Evidence
 
-**Milestone:** M17 — Cluster as the first-class entity
+**Milestone:** M17 — Cluster model + cross-tier RCA
 **Status:** Draft for review
-**Date:** 2026-11-04
+**Date:** 2026-11-04, revised 2026-12-25
+**Depends on:** `docs/specs/cluster-entity.md`
 **Related specs:** `docs/specs/app-attribution.md`, `docs/specs/patroni-adapter.md`
+**Build iteration:** C4 in `docs/iterations/M17_00_12252026_starting-plan/M17_00_plan.md`
+
+---
+
+## Revision of 2026-12-25
+
+The draft of 2026-11-04 predates M16. This revision applies three decisions
+locked on 2026-12-25 and brings the text up to `master` at `ff0c7ad`.
+
+| Change | Where |
+|---|---|
+| **Decided:** adapter tokens are a non-human principal outside the four roles, limited to ingest routes | §5, §5.4, §12 question 1 |
+| **Decided:** cluster-scoped samples use the `metrics.cluster_id` column, not a `cluster:<id>` pseudo-instance | §7.2, §9.1, §12 question 2 |
+| **Decided:** OTLP spans are JSON only in M17, no protobuf dependency | §12 question 4, `app-attribution.md` §4.5 |
+| Migration numbers removed. 020 to 022 are taken; files are named without a number until merge | §7 |
+| The cluster prerequisite now points at the cluster-entity spec instead of a sketch | §3, §7.1, §8 |
+| One tier vocabulary for collectors and adapters (proposal) | §4.1, §12 question 7 |
+| `ext.` joins the metric naming standard and the key catalog | §4.2 |
+| The adapter audit table is dropped in favour of the audit table from security fix 7; the rate limiter is the one from fix 8; the body limit builds on fix 12 | §5.1, §5.4, §5.5, §7.2, §10 |
+| "Current state" reflects auth after security fixes 1 to 6 | §3 |
+| Test matrix is PG 14 to 18 | §11 |
 
 ---
 
@@ -41,29 +63,107 @@ The tier adapter is the single contract for that ingestion. It is used to:
 
 | Area | Fact | Location |
 |---|---|---|
-| Cluster identity | None. Patroni and etcd settings are per instance (`patroni_url`, `etcd_endpoints` on `InstanceConfig`). There is no `clusters` table and no `cluster_id` anywhere. | `internal/config/config.go`, `internal/orchestrator/runner.go` |
-| Metric storage | Single `metrics` table `(time, instance_id, metric, value, labels JSONB)`, hypertable when TimescaleDB is enabled. | `migrations/001_metrics.sql`, `002_timescaledb.sql` |
+| Cluster identity | None on `master`. Patroni and etcd settings are per instance (`patroni_url`, `etcd_endpoints` on `InstanceConfig`). There is no `clusters` table and no `cluster_id` anywhere. Defined by `cluster-entity.md` and built in C1. | `internal/config/config.go`, `internal/orchestrator/runner.go` |
+| Metric storage | Single `metrics` table `(time, instance_id, metric, value, labels JSONB)`, hypertable when TimescaleDB is enabled. `cluster-entity.md` §5.1 adds a nullable `cluster_id` and makes `instance_id` nullable. | `internal/storage/migrations/001_metrics.sql`, `002_timescaledb.sql` |
+| Metric keys | Three tier prefixes (`pg.`, `os.`, `cluster.`) under `docs/metric-naming.md`. Every stored key is listed in `internal/metrickey/catalog.go`, and the package's tests fail on a key that is stored or referenced and not catalogued. | `internal/metrickey/` |
+| Migrations | 22 files; the last is `022_metric_naming_units.sql`. | `internal/storage/migrations/` |
 | Conditional migrations | Only `002_timescaledb.sql`, matched by exact filename in `isConditional`. | `internal/storage/migrate.go` |
-| Auth | Human users only: JWT (HS256) + 4 roles. No API tokens, no service principals. | `internal/auth/` |
-| Rate limiting | Only the in-memory login limiter (10 failures / 15 min / IP). | `internal/auth/ratelimit.go` |
+| Auth | Human users only: JWT (HS256) and four roles. No API tokens, no service principals. Since security fixes 1 to 6 (M16): auth is on by default when `storage.dsn` is set, the listener is loopback-only when auth is off, and the example JWT secret and the `changeme` admin password are refused. | `internal/auth/`, `internal/config/` |
+| Rate limiting | Only the in-memory login limiter (10 failures / 15 min). It takes the client address from `X-Forwarded-For` and its map is unbounded; security fix 8 (M17 hardening) replaces it. | `internal/auth/ratelimit.go` |
+| Audit | `session_audit_log` (migration 007) only, for session cancel and terminate. Security fix 7 (M17 hardening) adds one audit table written by every state-changing handler. | `internal/storage/migrations/007_session_audit_log.sql` |
+| Request limits | No body-size limit and no TLS. Security fix 12 (M17 hardening) adds both. | `internal/api/server.go` |
 | RCA evidence | `AnomalySource.GetAnomalies` over metric keys, plus a synthetic source (`StatementDiffSource`) merged into the anomaly map in step 4b of `Engine.Analyze`. | `internal/rca/engine.go`, `statement_source.go` |
 | RCA scope | Every incident records `ScopeLimitations: ["single-instance only"]`. | `internal/rca/incident.go` |
 | Incident evidence | Timeline events are serialized into `rca_incidents.timeline_json`, so an incident keeps its evidence after the source rows are purged. | `migrations/016_rca_incidents.sql` |
 
-**Prerequisite.** This spec assumes the M17 cluster-entity work lands first and
-provides at minimum a `clusters` table with a stable text `id` and a nullable
-`instances.cluster_id`. It is sketched in §7.1 only so the migration order is
-clear; its full design belongs to the cluster-entity spec.
+**Prerequisites.**
+
+- The cluster entity (`cluster-entity.md`, iteration C1): the `clusters` table
+  with a stable text `id`, `instances.cluster_id`, the member map,
+  `metrics.cluster_id` and the cluster timeline.
+- From the hardening track: the audit table (fix 7), the rate limiter (fix 8)
+  and request body limits (fix 12). This spec uses them and does not define
+  its own.
 
 ## 4. Concepts
 
 | Term | Meaning |
 |---|---|
 | **Adapter** | A registered external producer (a script, Alertmanager, a backup tool hook, the Patroni monitor). Has an id, an owner, scopes and one or more tokens. |
-| **Tier** | The layer an item describes. Owned tiers: `postgres`, `session`, `replication`, `patroni`, `etcd`, `pooler`, `proxy`. Ingested tiers: `network`, `time`, `storage`, `power`, `backup`, `host`, `app`, `alert` (unclassified alerts from an alert router). The list is closed and versioned; unknown tiers are rejected. |
+| **Tier** | The layer an item describes. Owned tiers are collected by PGPulse; ingested tiers arrive only through adapters. The list is in §4.1; it is closed and versioned, and unknown tiers are rejected. |
 | **Event** | A dated fact. Point event (`observed_at` only) or interval event (`started_at` + optional `ended_at`). Has a `kind` (dotted, e.g. `backup.job.failed`) and a `severity`. |
-| **Sample** | A numeric observation of a named series at a timestamp. Stored in `metrics` under the `ext.` prefix. |
+| **Sample** | A numeric observation of a named series at a timestamp. Stored in `metrics` under the `ext.` prefix (§4.2). |
 | **Heartbeat** | An item saying "adapter X is alive and covers tiers T for cluster C". Needed so RCA can tell *no evidence* from *no coverage*. |
+
+### 4.1 Tier vocabulary
+
+One list for collectors and adapters. It lives in one Go package (proposed:
+`internal/tier`, no internal imports) that the ingest validator, the timeline
+lanes and the generator of `docs/collectors.md` all read.
+
+| Tier | Kind | Collected by PGPulse | Collected key prefix | Ingested key prefix |
+|---|---|---|---|---|
+| `postgres` | owned | 8 collectors | `pg.` | `ext.postgres.` |
+| `database` | owned | 3 collectors | `pg.db.` | `ext.database.` |
+| `session` | owned | 10 collectors | `pg.` | `ext.session.` |
+| `replication` | owned | 3 collectors | `pg.replication.` | `ext.replication.` |
+| `patroni` | owned | `ClusterCollector` | `cluster.patroni.` | `ext.patroni.` |
+| `etcd` | owned | `ClusterCollector` | `cluster.etcd.` | `ext.etcd.` |
+| `pooler` | owned | none yet (PgBouncer collector, M17) | set by the collectors spec | `ext.pooler.` |
+| `proxy` | owned | none yet (HAProxy collector, M17) | set by the collectors spec | `ext.proxy.` |
+| `os` | owned | 2 collectors | `os.` | `ext.os.` |
+| `network` | ingested | — | — | `ext.network.` |
+| `time` | ingested | — | — | `ext.time.` |
+| `storage` | ingested | — | — | `ext.storage.` |
+| `power` | ingested | — | — | `ext.power.` |
+| `backup` | ingested | — | — | `ext.backup.` |
+| `host` | ingested | — | — | `ext.host.` |
+| `app` | ingested | — | — | `ext.app.` |
+| `alert` | ingested | — | — | `ext.alert.` |
+
+What this changes in `docs/collectors.md`, which today lists `postgres`,
+`database`, `session`, `replication`, `patroni-etcd`, `pooler`, `os` and
+`environment`:
+
+- `patroni-etcd` becomes `patroni` and `etcd`. They fail independently and an
+  adapter token can be scoped to one and not the other. `ClusterCollector`
+  declares both in its doc comment until it is split.
+- `proxy` is added, empty until the HAProxy collector exists.
+- `environment`, an empty placeholder, is removed. What it stood for is the
+  ingested tiers.
+- `os` and `host` are different tiers. `os` is what PGPulse collects from the
+  operating system of a database host (CPU, memory, disks). `host` is ingested
+  evidence about the machine underneath it (reboot, kernel panic, hypervisor
+  migration, hardware fault).
+
+This vocabulary is a proposal and is the one item in this revision that was not
+among the decisions of 2026-12-25 (§12 question 7).
+
+### 4.2 `ext.` in the metric naming standard
+
+`docs/metric-naming.md` gains a fourth tier prefix when C4 ships:
+
+| Tier | Meaning | Stored by |
+|---|---|---|
+| `ext.<tier>.` | A series an adapter pushed. `<tier>` is from §4.1. Never written by a collector. | The ingest endpoint |
+
+Rules 2 to 4 of the standard apply to the part after `ext.<tier>.`: lowercase
+`snake_case` segments, a unit suffix from the standard's list, and labels for
+what varies. The ingest validator enforces the character set and rejects the
+retired unit spellings (`_sec`, `_per_sec`, `_percent`) per item, so an adapter
+author learns the convention from the conformance run.
+
+The key catalog cannot list `ext.` keys, because adapters define them. The
+`internal/metrickey` tests change in two ways:
+
+- A key under `ext.` is valid if its tier is in the vocabulary and the rest
+  matches the pattern; it does not have to be in `catalog.go`.
+- A **well-known** list in the catalog holds the `ext.` keys PGPulse itself
+  refers to (RCA nodes in §9.2, the Patroni contract samples, the clock-skew
+  badge in §8). The existing test that fails when RCA, alerts or the frontend
+  refer to an unknown key checks `ext.` references against that list. The
+  synthetic event keys `ext.event.<kind prefix>` (§9.1) are never stored and are
+  listed there too, next to the two RCA-only signals the standard already names.
 
 ## 5. API contract
 
@@ -71,6 +171,7 @@ All endpoints live under `/api/v1/ingest` and are authenticated **only** by
 adapter tokens (§5.4). A user JWT is rejected with `401` on these routes, and an
 adapter token is rejected on every other route. This keeps scripts from holding
 human credentials and keeps a leaked adapter token from reading anything.
+(Decided 2026-12-25; details in §5.4.)
 
 | Method | Path | Purpose |
 |---|---|---|
@@ -115,6 +216,9 @@ with `user_management` (`roles_admin`) or `alert_management` (`app_admin`).
 - `sent_at` — optional, producer clock. Used only to estimate producer clock
   skew (`received_at - sent_at`), which is reported by `GET /adapters`.
 - `items` — 1 to 500 items. Body limit 1 MiB (uncompressed; `Content-Encoding: gzip` accepted, 8 MiB decompressed cap).
+  The limit is set per route with the mechanism security fix 12 adds for the
+  whole API; the ingest routes state their own value instead of inheriting the
+  default. The decompressed cap is enforced while reading, not after.
 
 ### 5.2 Item schema
 
@@ -127,7 +231,7 @@ Fields common to every item:
 | `cluster_id` | string | yes | Must exist and be within the token's cluster scope. |
 | `tier` | enum (§4) | yes | Must be within the token's tier scope. |
 | `source` | string, ≤ 64 | yes | The originating system (`chrony`, `pgbackrest`, `nut`, `alertmanager`). Free text, shown in the UI. |
-| `member` | string, ≤ 128 | no | Host, Patroni member name or instance id this item is about. Resolved to an `instance_id` when it matches an instance in the cluster (by id, then name, then host); otherwise kept as a label only. |
+| `member` | string, ≤ 128 | no | Host, Patroni member name or instance id this item is about. Resolved to an `instance_id` through the cluster's member map (`cluster-entity.md` §6.2), in this order: instance id, member name, alias, instance name, host. An unresolved member is kept as a label only. |
 | `attributes` | object | no | Flat map; values are string, number or boolean. ≤ 32 keys, key ≤ 64 chars, string value ≤ 1024 chars. Nested objects rejected. |
 
 **Event** fields:
@@ -146,7 +250,7 @@ Fields common to every item:
 
 | Field | Type | Required | Notes |
 |---|---|---|---|
-| `name` | `[a-z0-9_.]`, ≤ 96 | yes | Stored as metric key `ext.<tier>.<name>`. The server adds the prefix; a name that already starts with `ext.`, `pg.`, `os.` or `cluster.` is rejected, so an adapter can never write into a collected metric key. |
+| `name` | `[a-z0-9_.]`, ≤ 96 | yes | Stored as metric key `ext.<tier>.<name>`. The server adds the prefix; a name that already starts with `ext.`, `pg.`, `os.` or `cluster.` is rejected, so an adapter can never write into a collected metric key. Naming rules in §4.2. |
 | `value` | finite number | yes | NaN and ±Inf rejected. |
 | `ts` | RFC 3339 with offset | yes | |
 | `labels` | flat string map, ≤ 8 keys | no | Merged with `member`, `source` and `adapter` labels. High-cardinality guard: ≤ 1000 distinct label sets per (adapter, name) per day; excess rejected per item. |
@@ -209,18 +313,39 @@ key reuse, `429` rate limited (with `Retry-After`), `503` storage unavailable
   - `expires_at`: optional; tokens without expiry are flagged in the UI.
 - An adapter may hold up to 2 active tokens, so rotation is issue-new, deploy,
   revoke-old with no gap.
-- Every token use updates `last_used_at` (debounced to once per minute) and every
-  admin action on adapters goes to the existing audit pattern (`session_audit_log`
-  is session-specific, so adapter admin actions get their own audit rows in
-  `ingest_adapters_audit`, §7.2).
-- This adds a non-human principal to an RBAC model that today has only users.
-  It is the one architectural change in this spec and is listed in §12 for
-  agreement.
+- Every token use updates `last_used_at` (debounced to once per minute).
+- Every admin action on adapters (create, update, enable, disable, token issue,
+  token revoke) writes a record to the audit table that security fix 7
+  introduces, with the acting user and the adapter id. The plaintext token and
+  its hash are never written to it. The draft's own `ingest_adapters_audit`
+  table is dropped. Ingest requests themselves are not audited per request;
+  they are counted per adapter and the stored rows carry `adapter_id`.
+
+**The adapter principal (decided 2026-12-25).** Adapter tokens add a non-human
+principal to an RBAC model that had only users. It is outside the four roles:
+
+- It has no role and holds none of the five permissions. No role check can
+  pass for it, by construction and not by configuration.
+- It is a separate type in the request context. The ingest middleware accepts
+  only `pgpa_` tokens and sets an adapter principal; `auth.RequireAuth` on every
+  other route parses a JWT and therefore refuses a `pgpa_` token with `401`. A
+  user JWT on an ingest route is refused with `401` before any body is read.
+- It cannot sign in, cannot use `/auth/refresh`, and is not a row in `users`.
+- Its reach is the routes under `/api/v1/ingest` (including the OTLP route in
+  `app-attribution.md`), narrowed by the scopes above.
+- It is managed by users holding `instance_management`.
+- The auth documentation and the comment block that lists the roles in
+  `.claude/CLAUDE.md` are updated when C4 ships, so the next reader does not
+  take the four roles for the whole model.
 
 ### 5.5 Rate limits
 
-In-memory token bucket per token, same process model as the login limiter (no
-shared state across replicas; PGPulse is single-binary today).
+In-memory token bucket per token (no shared state across replicas; PGPulse is
+single-binary today). It is built on the limiter that security fix 8
+introduces, keyed by token id instead of peer address, so the bounded map and
+its eviction are written once. Requests that fail authentication on an ingest
+route count against the peer-address limit from fix 8, which stops token
+guessing without letting a guesser exhaust a real adapter's bucket.
 
 | Limit | Default | Config key |
 |---|---|---|
@@ -351,8 +476,9 @@ management VLAN with only a file share):
 ```
 
 Stored as metric `ext.time.ntp.offset_seconds` with labels
-`{member, ntp_source, stratum, source, adapter}` and `instance_id` resolved from
-`db-02.dc1.example.internal` if that host is a registered member.
+`{member, ntp_source, stratum, source, adapter}`, `cluster_id = 'orders-prod'`,
+and `instance_id` resolved from `db-02.dc1.example.internal` if that host is in
+the member map (NULL otherwise).
 
 ### 6.2 Alertmanager webhook (native body, unchanged)
 
@@ -483,15 +609,18 @@ informational. Mapping a UPS to the hosts it feeds is an open question (§12).
 ## 7. Data model deltas and migration sketch
 
 Migrations are applied in filename order and recorded by filename in
-`schema_migrations`. The last migration on `master` is `019_maintenance_forecasting.sql`.
-Numbers below are provisional and are re-checked at merge time.
+`schema_migrations`. The last migration on `master` is
+`022_metric_naming_units.sql`, and the M17 hardening work takes numbers from
+023. Files below are therefore named `NNN_…`: each takes the next free number
+when its pull request is merged. The draft's 020 and 021 are taken.
 
-### 7.1 Prerequisite (owned by the cluster-entity spec, shown for ordering)
+### 7.1 Prerequisite
 
-`020_clusters.sql`: `clusters(id TEXT PRIMARY KEY, name, kind, created_at, updated_at)`
-and `ALTER TABLE instances ADD COLUMN cluster_id TEXT REFERENCES clusters(id)`.
+The clusters migration from `cluster-entity.md` §5.1 (`clusters`,
+`instances.cluster_id`, `cluster_members`, `cluster_components`,
+`cluster_events`, `metrics.cluster_id`). It must sort before the file below.
 
-### 7.2 `021_external_ingest.sql`
+### 7.2 `NNN_external_ingest.sql`
 
 ```sql
 -- Adapters (non-human producers) and their tokens
@@ -519,15 +648,6 @@ CREATE TABLE IF NOT EXISTS ingest_tokens (
     created_by    BIGINT REFERENCES users(id),
     created_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
     last_used_at  TIMESTAMPTZ
-);
-
-CREATE TABLE IF NOT EXISTS ingest_adapters_audit (
-    id          BIGSERIAL PRIMARY KEY,
-    adapter_id  TEXT NOT NULL,
-    action      TEXT NOT NULL,              -- create, update, token_issue, token_revoke, disable
-    actor_id    BIGINT REFERENCES users(id),
-    detail      JSONB NOT NULL DEFAULT '{}',
-    at          TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
 -- Ingested events
@@ -589,14 +709,20 @@ Notes:
   an update that would change `starts_at` is rejected as `conflict`, which §5.3
   already requires.
 - Samples need **no new table**: they go into `metrics` with
-  `metric = 'ext.<tier>.<name>'`. The `instance_id` is the resolved member
-  instance or, for cluster-scoped series, the pseudo-instance `cluster:<cluster_id>`.
-  This keeps `ThresholdAnomalySource`, `metrics/history` and retention unchanged.
+  `metric = 'ext.<tier>.<name>'`, `cluster_id` set to the item's cluster, and
+  `instance_id` set to the resolved member instance or NULL (decided
+  2026-12-25; the column and its rules are in `cluster-entity.md` §5.3). There
+  is no `cluster:<id>` pseudo-instance. Retention is unchanged.
+  `ThresholdAnomalySource` and the history queries select by `instance_id`
+  today, so a sample with no resolved instance is invisible to them until they
+  are given the cluster path (§9.1); that is part of C4, not a side effect.
+- There is no adapter audit table. Adapter admin actions go to the audit table
+  from security fix 7 (§5.4).
 - `ext_events.cluster_id` has no foreign key on purpose: retention runs per table,
   and deleting a cluster should not cascade-delete evidence still referenced by
   incident review. Orphaned rows age out.
 
-### 7.3 `021_external_ingest_timescaledb.sql` (conditional)
+### 7.3 `NNN_external_ingest_timescaledb.sql` (conditional)
 
 ```sql
 SELECT create_hypertable('ext_events', 'starts_at', if_not_exists => TRUE, migrate_data => TRUE);
@@ -604,16 +730,19 @@ SELECT create_hypertable('ext_events', 'starts_at', if_not_exists => TRUE, migra
 
 `isConditional` in `internal/storage/migrate.go` matches only the exact filename
 `002_timescaledb.sql` today. It must change to "filename ends in
-`_timescaledb.sql`" (002 still matches). With plain sorting, `021_external_ingest.sql`
-sorts before `021_external_ingest_timescaledb.sql` (`.` < `_`), so the table exists
-before it is converted.
+`_timescaledb.sql`" (002 still matches). The two files share one number. With
+plain sorting, `NNN_external_ingest.sql` sorts before
+`NNN_external_ingest_timescaledb.sql` (`.` < `_`), so the table exists before
+it is converted.
 
 ## 8. Cluster timeline
 
-The cluster timeline (`GET /api/v1/clusters/{clusterId}/timeline`, defined by the
-cluster-entity spec) merges, per cluster and window: alert history of member
+The cluster timeline (`GET /api/v1/clusters/{clusterId}/timeline`, defined in
+`cluster-entity.md` §8) merges, per cluster and window: alert history of member
 instances, RCA incidents, settings changes, collected Patroni transitions and
-**ingested events**. This spec defines how ingested events appear:
+**ingested events**. It is assembled at read time from registered sources.
+C4 adds one source that reads `ext_events` and implements the `Source`
+interface of `internal/cluster`. This spec defines how ingested events appear:
 
 - One timeline entry per `ext_events` row, in a lane per `tier`.
 - Ordering key is `starts_at` (producer time). The UI also shows `received_at`
@@ -676,8 +805,12 @@ or scoring code is needed.
   ordinary `ext.*` metrics and `ThresholdAnomalySource` scores them.
 - Instance scoping: RCA runs per instance today. For ingested evidence the source
   queries events where `instance_id = req.InstanceID` **or** (`instance_id IS NULL`
-  and `cluster_id` = the instance's cluster). Cluster-wide RCA is out of scope for
-  this spec.
+  and `cluster_id` = the instance's cluster). Samples follow the same rule on
+  `metrics`: for keys under `ext.`, the anomaly source reads rows where
+  `instance_id = req.InstanceID` or (`instance_id IS NULL` and `cluster_id` = the
+  instance's cluster). An instance with no cluster sees no ingested evidence,
+  because every ingested item names a cluster. Cluster-wide RCA is out of scope
+  for this spec.
 - `TimelineEvent.Evidence` for ingested events is
   `"ingested: <source> via <adapter_id>, event <event_key>"` and
   `TimelineEvent.Layer` takes the tier name. A new optional `Ref` field
@@ -703,7 +836,9 @@ or scoring code is needed.
 | `chain.backup_archive_wal_disk` | backup_failed → wal_retention → disk_fill | BoundedLag 0–6 h, Supporting; remediation `remediation.wal_archive` |
 | `chain.power_host_crash` | power_event → host_event → pg_crash | BoundedLag 0–30 min, Required |
 
-`KnowledgeVersion` bumps to `1.1.0` when these chains ship.
+`KnowledgeVersion` bumps to `1.1.0` when these chains ship (it is `1.0.0` on
+`master`). The sample keys in the table above go into the well-known `ext.`
+list (§4.2).
 
 `clock_skew` is deliberately not a cause in any chain. Skewed clocks rarely cause
 incidents directly; they make the evidence for every other chain unreliable. It
@@ -741,11 +876,14 @@ adapter's own spec (see `patroni-adapter.md` §6).
 | Data | Default | Config key | Mechanism |
 |---|---|---|---|
 | Ingested samples | same as `storage.retention_days` | — | Existing metrics retention. |
-| `ext_events` | 180 days | `ingest.retention.events_days` | Daily delete by `starts_at` (or `drop_chunks` with TimescaleDB). Longer than metrics because incident review and postmortems reach back months. |
+| `ext_events` | 180 days | `ingest.retention.events_days` | Daily delete by `starts_at` (or `drop_chunks` with TimescaleDB). Longer than metrics because incident review and postmortems reach back months. A negative value keeps everything, as for `storage.retention_days`. |
 | `ingest_batches` | 24 h | — | Hourly delete. |
 | `ingest_coverage` | rows not seen for 30 days | — | Daily delete. |
-| `ingest_adapters_audit` | 365 days | `ingest.retention.audit_days` | Daily delete. |
+| Adapter admin audit records | set by security fix 7 | — | They are rows in the common audit table and follow its retention. |
 | File drop `processed/` | 7 days | `ingest.file_drop.keep_processed_days` | Sweep on poll. `failed/` is never auto-deleted. |
+
+The cleanups follow the retention worker pattern from M16 (at startup, then on
+an interval).
 
 RCA incidents already copy evidence into `timeline_json`, so purging an event does
 not break an old incident; its `Ref` simply stops resolving and the UI shows
@@ -763,7 +901,13 @@ not break an old incident; its `Ref` simply stops resolving and the UI shows
 - Alertmanager mapping: tier by label, by rule, fallback; severity mapping;
   firing → resolved transition; re-notification collapse; `pgpulse_origin` drop.
 - Member resolution: by instance id, name, host; unmatched member stays a label.
-- Rate limiter: bucket refill, per-token isolation, `Retry-After`.
+- Rate limiter: bucket refill, per-token isolation, `Retry-After`; failed
+  authentication counted against the peer address, not against a token.
+- Sample naming: retired unit suffixes rejected; `ext.` keys pass the catalog
+  pattern test; an RCA node that names an `ext.` key missing from the
+  well-known list fails the catalog test.
+- Sample scoping: resolved member writes both ids, unresolved writes
+  `cluster_id` only; the anomaly source finds both for a member instance.
 - `ExternalEvidenceSource`: severity → strength, interval overlap, cluster-level
   events applied to member instances, coverage gap downgrades Required to Supporting.
 
@@ -771,9 +915,14 @@ not break an old incident; its `Ref` simply stops resolving and the UI shows
 user JWT (401), revoked token (401), expired token (401), valid token wrong scope
 (403 / per-item reject), valid token (200). For each admin route — unauthenticated
 (401), `app_admin` and `roles_admin` (403), `dba` (200), expired JWT (401).
+For the principal boundary — a valid adapter token on every non-ingest route
+group (401), including `/auth/me` and `/auth/refresh`; a body over the limit
+(413) is refused before it is parsed. Each admin route leaves one audit record,
+and none contains a token.
 
-**Integration (`//go:build integration`, testcontainers, PG 14–17, with and
-without TimescaleDB):** migrations 020–021 apply on a fresh DB and on a DB at 019;
+**Integration (`//go:build integration`, testcontainers, PG 14–18, with and
+without TimescaleDB):** the clusters and ingest migrations apply on a fresh DB
+and on a DB at the migration before them;
 conditional hypertable migration applies only with TimescaleDB; insert/upsert
 path; retention job; file drop end to end (tmp-rename, processed, failed with
 sidecar, world-writable refusal, symlink ignored).
@@ -792,18 +941,17 @@ dev box; p99 ingest latency < 200 ms; no growth in goroutines.
 
 ## 12. Open questions
 
-1. **Non-human principal.** Adapter tokens add a principal type outside the
-   4-role RBAC model. Needs agreement before implementation (project rule: no
-   architecture change without discussion).
-2. **Cluster pseudo-instance.** Is `cluster:<id>` in `metrics.instance_id`
-   acceptable, or should cluster-scoped samples get a `cluster_id` column?
-   The pseudo-instance keeps all existing queries working; the column is cleaner.
+1. **Non-human principal.** *Decided 2026-12-25:* accepted. Adapter tokens
+   are a non-human principal outside the four roles, limited to ingest routes
+   (§5.4).
+2. **Cluster pseudo-instance.** *Decided 2026-12-25:* a `cluster_id` column on
+   `metrics`, no pseudo-instance (§7.2, `cluster-entity.md` §5.3).
 3. **Topology for non-database members.** How does PGPulse know UPS `rack7` feeds
    `db-01` and `db-02`, or SAN volume `pg-orders-data` backs `db-01`? Options:
    attribute convention (`feeds_hosts`), a small topology table edited in the UI,
    or out of scope for M17.
-4. **OTLP protobuf.** If spans arrive via OTLP (see `app-attribution.md`), do we
-   accept the protobuf dependency or JSON only?
+4. **OTLP protobuf.** *Decided 2026-12-25:* JSON only in M17, no protobuf
+   dependency (`app-attribution.md` §4.5).
 5. **Multiple PGPulse replicas.** Rate limits and the file drop assume one server
    process. If HA PGPulse appears, limits move to the storage DB and the file drop
    needs a lease.
@@ -811,6 +959,12 @@ dev box; p99 ingest latency < 200 ms; no growth in goroutines.
    relevant evidence arrives after it was created (e.g. backup tool posts
    15 minutes late)? Proposal: no auto re-run in M17; show "new evidence since
    analysis" on the incident page with a manual re-run button.
-7. **Tier vocabulary.** The pending collector documentation work uses
-   `patroni-etcd` and `pooler` as collector tiers. This spec splits `patroni` and
-   `etcd` (they fail independently) and adds `proxy`. Confirm one vocabulary.
+7. **Tier vocabulary.** `docs/collectors.md` (M16) uses `patroni-etcd` and an
+   empty `environment` tier. §4.1 proposes one list: split `patroni` and
+   `etcd`, add `proxy`, drop `environment`, keep `os` (collected) apart from
+   `host` (ingested). Still to confirm; it was not among the decisions of
+   2026-12-25.
+8. **Hardening order.** C4 needs fixes 7, 8 and 12 merged. If one of them is
+   late, C4 can merge behind a config switch that keeps the ingest routes off
+   (`ingest.enabled: false`, the default until all three are in), instead of
+   shipping an endpoint without an audit trail or a body limit.
