@@ -1,3 +1,20 @@
+## [Security fix 10] — 2026-12-25 — instance DSNs are validated and raw errors stay in the log
+
+Findings 5.2 and 5.5 of `docs/security/REVIEW-2026-11.md`.
+
+### Changed (breaking for some API clients)
+- **Instance DSNs sent through the API are validated** in create, update, CSV import and the connection test. Only `host`, `port`, `user`, `password`, `dbname` and `sslmode` are accepted; any other parameter (`sslrootcert`, `sslcert`, `sslkey`, `passfile`, `service`, `hostaddr`, `options`, `connect_timeout`, `application_name`, `target_session_attrs` and the rest) is refused with `400 invalid_dsn`, as are a missing host or user and a list of several hosts.
+- **Unix-socket hosts are refused** unless the new `server.allow_unix_socket_dsn: true` is set.
+- The DSN is stored in one canonical `postgres://` form rebuilt from the accepted parts, so a keyword/value DSN comes back as a URL. A DSN without a password no longer picks up `PGPASSWORD` from the PGPulse process environment; `~/.pgpass` still applies.
+- **`POST /instances/{id}/test` returns a category** (`ok`, `unreachable`, `auth_failed`, `tls_failed`, `failed`) and a fixed short message in `error`, not the driver's error text.
+- **API errors no longer carry driver, database or network error text.** Playbook, snapshot, notification-test and connection failures return a stable code and a short message; the detail goes to the server log with the request ID. Where a caller's own statement fails (`/explain`, plan capture, a playbook step) the answer is PostgreSQL's message and SQLSTATE for that statement and nothing else.
+
+### Not changed
+- Instances in the config file and DSNs already stored are not re-validated; the orchestrator connects to them as before.
+- There is no allow-list of networks, so the connection test still shows a caller with `instance_mgmt` whether a host and port are reachable.
+
+---
+
 ## [Security fix 13] — 2026-12-25 — pooled, capped API connections and a working statement timeout
 
 Fix 13 of `docs/security/REVIEW-2026-11.md` (findings 7.2 and 7.3).

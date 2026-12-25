@@ -423,7 +423,7 @@ func (s *APIServer) handleTestNotification(w http.ResponseWriter, r *http.Reques
 	defer cancel()
 
 	if err := n.Send(ctx, testEvent); err != nil {
-		writeError(w, http.StatusBadGateway, "SEND_FAILED", fmt.Sprintf("failed to send test notification: %v", err))
+		s.writeInternalError(w, r, http.StatusBadGateway, "SEND_FAILED", "failed to send test notification", err)
 		return
 	}
 

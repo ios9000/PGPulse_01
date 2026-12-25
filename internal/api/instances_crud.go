@@ -114,14 +114,18 @@ func (s *APIServer) handleCreateInstance(w http.ResponseWriter, r *http.Request)
 		req.MaxConns = 5
 	}
 
-	host, port := parseHostPort(req.DSN)
+	dsn, err := validateInstanceDSN(req.DSN, s.serverCfg.AllowUnixSocketDSN)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_dsn", err.Error())
+		return
+	}
 
 	rec := storage.InstanceRecord{
 		ID:       req.ID,
 		Name:     req.Name,
-		DSN:      req.DSN,
-		Host:     host,
-		Port:     port,
+		DSN:      dsn.DSN,
+		Host:     dsn.Host,
+		Port:     dsn.Port,
 		Enabled:  enabled,
 		Source:   "manual",
 		MaxConns: req.MaxConns,
@@ -178,8 +182,12 @@ func (s *APIServer) handleUpdateInstance(w http.ResponseWriter, r *http.Request)
 		existing.Name = *req.Name
 	}
 	if req.DSN != nil {
-		existing.DSN = *req.DSN
-		existing.Host, existing.Port = parseHostPort(*req.DSN)
+		dsn, err := validateInstanceDSN(*req.DSN, s.serverCfg.AllowUnixSocketDSN)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, "invalid_dsn", err.Error())
+			return
+		}
+		existing.DSN, existing.Host, existing.Port = dsn.DSN, dsn.Host, dsn.Port
 	}
 	if req.Enabled != nil {
 		existing.Enabled = *req.Enabled
@@ -302,21 +310,31 @@ func (s *APIServer) handleBulkImport(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 
-		host, port := parseHostPort(dsn)
+		valid, err := validateInstanceDSN(dsn, s.serverCfg.AllowUnixSocketDSN)
+		if err != nil {
+			errors = append(errors, fmt.Sprintf("instance %q: %v", id, err))
+			skipped++
+			continue
+		}
 
 		rec := storage.InstanceRecord{
 			ID:       id,
 			Name:     name,
-			DSN:      dsn,
-			Host:     host,
-			Port:     port,
+			DSN:      valid.DSN,
+			Host:     valid.Host,
+			Port:     valid.Port,
 			Enabled:  enabled,
 			Source:   "csv_import",
 			MaxConns: maxConns,
 		}
 
 		if _, err := s.instanceStore.Create(r.Context(), rec); err != nil {
-			errors = append(errors, fmt.Sprintf("instance %q: %v", id, err))
+			reason := "could not be saved"
+			if strings.Contains(err.Error(), "duplicate key") {
+				reason = "already exists"
+			}
+			s.logger.WarnContext(r.Context(), "bulk import: failed to create instance", "id", id, "error", err)
+			errors = append(errors, fmt.Sprintf("instance %q: %s", id, reason))
 			skipped++
 			continue
 		}
@@ -333,84 +351,75 @@ func (s *APIServer) handleBulkImport(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// handleTestConnection attempts to connect to the DSN provided in the request body
-// and runs SELECT version().
+// handleTestConnection connects to an instance and runs SELECT version().
+// A DSN in the body is validated like any other caller-supplied DSN; without
+// one, the stored DSN of the instance in the path is used. The response
+// carries an outcome category, never the driver's error text, so the endpoint
+// cannot be used to read file-system or socket detail off the PGPulse host.
 func (s *APIServer) handleTestConnection(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		DSN string `json:"dsn"`
 	}
 
-	// If DSN is in body, use it; otherwise look up the instance by URL param.
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.DSN == "" {
+	var dsn string
+	if err := json.NewDecoder(r.Body).Decode(&req); err == nil && req.DSN != "" {
+		valid, err := validateInstanceDSN(req.DSN, s.serverCfg.AllowUnixSocketDSN)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, "invalid_dsn", err.Error())
+			return
+		}
+		dsn = valid.DSN
+	} else {
 		id := chi.URLParam(r, "id")
-		if id != "" && s.instanceStore != nil {
-			inst, err := s.instanceStore.Get(r.Context(), id)
-			if err != nil || inst == nil {
-				writeError(w, http.StatusNotFound, "not_found", fmt.Sprintf("instance %q not found", id))
-				return
-			}
-			req.DSN = inst.DSN
-		} else {
+		if id == "" || s.instanceStore == nil {
 			writeError(w, http.StatusBadRequest, "validation_error", "dsn is required")
 			return
 		}
+		inst, err := s.instanceStore.Get(r.Context(), id)
+		if err != nil || inst == nil {
+			writeError(w, http.StatusNotFound, "not_found", fmt.Sprintf("instance %q not found", id))
+			return
+		}
+		dsn = inst.DSN
 	}
 
 	testCtx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 	defer cancel()
 
-	conn, err := pgx.Connect(testCtx, req.DSN)
-	if err != nil {
+	fail := func(stage string, err error) {
+		category := classifyConnectError(err)
+		reqID, _ := r.Context().Value(requestIDKey).(string)
+		s.logger.WarnContext(r.Context(), "instance connection test failed",
+			"stage", stage, "category", category, "request_id", reqID, "error", err)
 		writeJSON(w, http.StatusOK, Envelope{
 			Data: map[string]any{
-				"success": false,
-				"error":   err.Error(),
+				"success":  false,
+				"category": category,
+				"error":    connTestMessages[category],
 			},
 		})
+	}
+
+	conn, err := pgx.Connect(testCtx, dsn)
+	if err != nil {
+		fail("connect", err)
 		return
 	}
 	defer func() { _ = conn.Close(context.Background()) }()
 
 	var version string
 	if err := conn.QueryRow(testCtx, "SELECT version()").Scan(&version); err != nil {
-		writeJSON(w, http.StatusOK, Envelope{
-			Data: map[string]any{
-				"success": false,
-				"error":   fmt.Sprintf("connected but SELECT version() failed: %v", err),
-			},
-		})
+		fail("query", err)
 		return
 	}
 
 	writeJSON(w, http.StatusOK, Envelope{
 		Data: map[string]any{
-			"success": true,
-			"version": version,
+			"success":  true,
+			"category": connTestOK,
+			"version":  version,
 		},
 	})
-}
-
-// parseHostPort extracts host and port from a DSN.
-// Supports both URL format (postgres://host:port/db) and keyword/value format (host=x port=5433 dbname=z).
-// Returns empty string and 5432 for unparseable DSNs.
-func parseHostPort(dsn string) (string, int) {
-	// Try URL format first.
-	u, err := url.Parse(dsn)
-	if err == nil && u.Host != "" {
-		host := u.Hostname()
-		portStr := u.Port()
-		if portStr == "" {
-			return host, 5432
-		}
-		port, err := strconv.Atoi(portStr)
-		if err != nil {
-			return host, 5432
-		}
-		return host, port
-	}
-
-	// Try keyword/value format: host=x port=5433 dbname=z
-	return parseKeyValueDSN(dsn, 5432)
 }
 
 // parseKeyValueDSN extracts host and port from a keyword/value DSN string.

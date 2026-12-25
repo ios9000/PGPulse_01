@@ -180,7 +180,7 @@ func (s *APIServer) handleManualCapture(w http.ResponseWriter, r *http.Request) 
 		s.logger.ErrorContext(r.Context(), "EXPLAIN failed",
 			"instance_id", instanceID, "error", err)
 		writeError(w, http.StatusBadRequest, "explain_failed",
-			fmt.Sprintf("EXPLAIN failed: %v", err))
+			"EXPLAIN failed: "+statementErrorMessage(err, "see the server log"))
 		return
 	}
 

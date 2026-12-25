@@ -152,6 +152,10 @@ type ServerConfig struct {
 	ReadTimeout     time.Duration `koanf:"read_timeout"`
 	WriteTimeout    time.Duration `koanf:"write_timeout"`
 	ShutdownTimeout time.Duration `koanf:"shutdown_timeout"`
+	// AllowUnixSocketDSN lets instance DSNs sent through the API use a
+	// Unix-socket directory as host. Off by default: a socket reaches local
+	// databases as the PGPulse OS user.
+	AllowUnixSocketDSN bool `koanf:"allow_unix_socket_dsn"`
 
 	// ReadHeaderTimeout bounds how long a client may take to send the request
 	// headers. IdleTimeout bounds how long a keep-alive connection may sit
