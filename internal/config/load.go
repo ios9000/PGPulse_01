@@ -355,6 +355,15 @@ func validateAuth(cfg *Config) error {
 	if cfg.Auth.RefreshSecret != "" && IsPlaceholderJWTSecret(cfg.Auth.RefreshSecret) {
 		return fmt.Errorf("auth.refresh_secret is the published example value; replace it or leave it empty")
 	}
+	if cfg.Auth.RefreshSecret != "" {
+		if len(cfg.Auth.RefreshSecret) < 32 {
+			return fmt.Errorf("auth.refresh_secret must be at least 32 characters, or empty to derive it from auth.jwt_secret")
+		}
+		if cfg.Auth.RefreshSecret == cfg.Auth.JWTSecret {
+			return fmt.Errorf("auth.refresh_secret must differ from auth.jwt_secret; " +
+				"leave it empty to derive a separate refresh key from auth.jwt_secret")
+		}
+	}
 	if cfg.Auth.InitialAdmin != nil && IsPlaceholderPassword(cfg.Auth.InitialAdmin.Password) {
 		return fmt.Errorf("auth.initial_admin.password is the published example value %q; set a real password, "+
 			"or remove auth.initial_admin once the first admin exists", cfg.Auth.InitialAdmin.Password)

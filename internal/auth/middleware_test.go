@@ -1,6 +1,8 @@
 package auth
 
 import (
+	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -19,6 +21,38 @@ func testErrorWriter(t *testing.T) (func(w http.ResponseWriter, code int, errCod
 	}, &code, &errCode
 }
 
+// fakeUsers is a UserLookup backed by a map. It counts lookups and can fail.
+type fakeUsers struct {
+	users   map[int64]*User
+	lookups int
+	err     error
+}
+
+func (f *fakeUsers) GetByID(_ context.Context, id int64) (*User, error) {
+	f.lookups++
+	if f.err != nil {
+		return nil, f.err
+	}
+	u, ok := f.users[id]
+	if !ok {
+		return nil, ErrUserNotFound
+	}
+	return u, nil
+}
+
+func newFakeUsers(users ...*User) *fakeUsers {
+	f := &fakeUsers{users: make(map[int64]*User)}
+	for _, u := range users {
+		f.users[u.ID] = u
+	}
+	return f
+}
+
+// guardFor returns a SessionGuard that knows the given users.
+func guardFor(users ...*User) *SessionGuard {
+	return NewSessionGuard(newFakeUsers(users...), DefaultSessionCacheTTL)
+}
+
 func newAuthMiddlewareJWT() *JWTService {
 	return NewJWTService("test-secret-that-is-at-least-32-chars!", "test-refresh-secret-at-least-32-chars!", time.Hour, 7*24*time.Hour)
 }
@@ -29,7 +63,7 @@ func TestRequireAuth_ValidToken(t *testing.T) {
 	pair, _ := svc.GenerateTokenPair(user)
 
 	ew, code, _ := testErrorWriter(t)
-	handler := RequireAuth(svc, ew)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	handler := RequireAuth(svc, guardFor(user), ew)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		claims := ClaimsFromContext(r.Context())
 		if claims == nil {
 			t.Error("claims should be set in context")
@@ -53,7 +87,7 @@ func TestRequireAuth_ValidToken(t *testing.T) {
 func TestRequireAuth_MissingHeader(t *testing.T) {
 	svc := newAuthMiddlewareJWT()
 	ew, code, _ := testErrorWriter(t)
-	handler := RequireAuth(svc, ew)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	handler := RequireAuth(svc, guardFor(), ew)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		t.Error("handler should not be called")
 	}))
 
@@ -69,7 +103,7 @@ func TestRequireAuth_MissingHeader(t *testing.T) {
 func TestRequireAuth_MalformedHeader(t *testing.T) {
 	svc := newAuthMiddlewareJWT()
 	ew, code, _ := testErrorWriter(t)
-	handler := RequireAuth(svc, ew)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	handler := RequireAuth(svc, guardFor(), ew)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		t.Error("handler should not be called")
 	}))
 
@@ -91,7 +125,7 @@ func TestRequireAuth_ExpiredToken(t *testing.T) {
 
 	// Validate with a fresh service (same secret) — token already expired.
 	freshSvc := newAuthMiddlewareJWT()
-	handler := RequireAuth(freshSvc, ew)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	handler := RequireAuth(freshSvc, guardFor(user), ew)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		t.Error("handler should not be called")
 	}))
 
@@ -111,7 +145,7 @@ func TestRequireAuth_RefreshTokenRejected(t *testing.T) {
 	pair, _ := svc.GenerateTokenPair(user)
 
 	ew, code, _ := testErrorWriter(t)
-	handler := RequireAuth(svc, ew)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	handler := RequireAuth(svc, guardFor(user), ew)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		t.Error("handler should not be called with refresh token")
 	}))
 
@@ -126,7 +160,7 @@ func TestRequireAuth_RefreshTokenRejected(t *testing.T) {
 }
 
 func TestNewAuthMiddleware_Disabled(t *testing.T) {
-	mw := NewAuthMiddleware(nil, AuthDisabled, nil)
+	mw := NewAuthMiddleware(nil, nil, AuthDisabled, nil)
 
 	handler := mw(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		claims := ClaimsFromContext(r.Context())
@@ -154,7 +188,7 @@ func TestNewAuthMiddleware_Disabled(t *testing.T) {
 func TestNewAuthMiddleware_Enabled(t *testing.T) {
 	svc := newAuthMiddlewareJWT()
 	ew, code, _ := testErrorWriter(t)
-	mw := NewAuthMiddleware(svc, AuthEnabled, ew)
+	mw := NewAuthMiddleware(svc, guardFor(), AuthEnabled, ew)
 
 	handler := mw(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		t.Error("handler should not be called without token")
@@ -182,7 +216,7 @@ func TestRequirePermission_BlocksUnauthorized(t *testing.T) {
 	inner := RequirePermission(PermUserManagement, ew)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		t.Error("handler should not be called for app_admin on user_management route")
 	}))
-	handler := RequireAuth(svc, ew)(inner)
+	handler := RequireAuth(svc, guardFor(user), ew)(inner)
 
 	req := httptest.NewRequest(http.MethodDelete, "/admin-only", nil)
 	req.Header.Set("Authorization", "Bearer "+pair.AccessToken)
@@ -192,4 +226,86 @@ func TestRequirePermission_BlocksUnauthorized(t *testing.T) {
 	if *code != http.StatusForbidden {
 		t.Errorf("code = %d, want 403", *code)
 	}
+}
+
+// serveWithToken runs one request with the given bearer token through
+// RequireAuth and returns the status the client sees.
+func serveWithToken(svc *JWTService, guard *SessionGuard, token string) int {
+	ew := func(w http.ResponseWriter, c int, _, _ string) { w.WriteHeader(c) }
+	handler := RequireAuth(svc, guard, ew)(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+	req := httptest.NewRequest(http.MethodGet, "/", nil)
+	req.Header.Set("Authorization", "Bearer "+token)
+	rr := httptest.NewRecorder()
+	handler.ServeHTTP(rr, req)
+	return rr.Code
+}
+
+// A token stops working when the user's stored state moves on, even though
+// its signature and expiry are still good (review finding 1.4).
+func TestRequireAuth_RevokedToken(t *testing.T) {
+	tests := []struct {
+		name   string
+		change func(users *fakeUsers, u *User)
+	}{
+		{"token version increased", func(_ *fakeUsers, u *User) { u.TokenVersion++ }},
+		{"user deactivated", func(_ *fakeUsers, u *User) { u.Active = false }},
+		{"user deleted", func(users *fakeUsers, u *User) { delete(users.users, u.ID) }},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			svc := newAuthMiddlewareJWT()
+			user := &User{ID: 7, Username: "dave", Role: string(RoleDBA), Active: true, TokenVersion: 3}
+			users := newFakeUsers(user)
+			guard := NewSessionGuard(users, DefaultSessionCacheTTL)
+			token, _ := svc.GenerateAccessToken(user)
+
+			if got := serveWithToken(svc, guard, token); got != http.StatusOK {
+				t.Fatalf("before the change: status = %d, want 200", got)
+			}
+			tt.change(users, user)
+			guard.Invalidate(user.ID)
+			if got := serveWithToken(svc, guard, token); got != http.StatusUnauthorized {
+				t.Errorf("after the change: status = %d, want 401", got)
+			}
+		})
+	}
+}
+
+// A token issued before token versioning carries no version and must not
+// match a user whose version starts at 1.
+func TestRequireAuth_TokenWithoutVersionRejected(t *testing.T) {
+	svc := newAuthMiddlewareJWT()
+	stored := &User{ID: 7, Username: "dave", Role: string(RoleDBA), Active: true, TokenVersion: 1}
+	legacy := *stored
+	legacy.TokenVersion = 0
+	token, _ := svc.GenerateAccessToken(&legacy)
+
+	if got := serveWithToken(svc, guardFor(stored), token); got != http.StatusUnauthorized {
+		t.Errorf("status = %d, want 401", got)
+	}
+}
+
+// When the user cannot be read the request is refused, but with 503 so the
+// client does not treat a good token as expired.
+func TestRequireAuth_LookupFailureFailsClosed(t *testing.T) {
+	svc := newAuthMiddlewareJWT()
+	user := &User{ID: 7, Username: "dave", Role: string(RoleDBA), Active: true}
+	users := newFakeUsers(user)
+	users.err = errors.New("connection refused")
+	token, _ := svc.GenerateAccessToken(user)
+
+	if got := serveWithToken(svc, NewSessionGuard(users, DefaultSessionCacheTTL), token); got != http.StatusServiceUnavailable {
+		t.Errorf("status = %d, want 503", got)
+	}
+}
+
+func TestRequireAuth_NilGuardPanics(t *testing.T) {
+	defer func() {
+		if recover() == nil {
+			t.Error("RequireAuth with a nil guard should panic")
+		}
+	}()
+	RequireAuth(newAuthMiddlewareJWT(), nil, nil)
 }

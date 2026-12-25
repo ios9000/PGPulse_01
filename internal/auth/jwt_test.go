@@ -1,6 +1,8 @@
 package auth
 
 import (
+	"errors"
+
 	"testing"
 	"time"
 )
@@ -110,5 +112,72 @@ func TestAccessTokenTTL(t *testing.T) {
 	svc := NewJWTService("test-secret-that-is-at-least-32-chars!", "test-refresh-secret-at-least-32-chars!", ttl, time.Hour)
 	if svc.AccessTokenTTL() != ttl {
 		t.Errorf("AccessTokenTTL() = %v, want %v", svc.AccessTokenTTL(), ttl)
+	}
+}
+
+// With no separate refresh secret (or the same value), the refresh key is
+// derived, so an access token is not a valid refresh token. This is the
+// reproduction of review finding 1.4.
+func TestValidateRefreshToken_AccessTokenRejectedWithoutSeparateSecret(t *testing.T) {
+	const secret = "test-secret-that-is-at-least-32-chars!"
+	for _, refreshSecret := range []string{"", secret} {
+		svc := NewJWTService(secret, refreshSecret, time.Hour, time.Hour)
+		pair, err := svc.GenerateTokenPair(testUser())
+		if err != nil {
+			t.Fatalf("GenerateTokenPair: %v", err)
+		}
+		if _, err := svc.ValidateRefreshToken(pair.AccessToken); err == nil {
+			t.Errorf("refreshSecret=%q: access token accepted as a refresh token", refreshSecret)
+		}
+		if _, err := svc.ValidateToken(pair.RefreshToken); err == nil {
+			t.Errorf("refreshSecret=%q: refresh token accepted as an access token", refreshSecret)
+		}
+		if _, err := svc.ValidateRefreshToken(pair.RefreshToken); err != nil {
+			t.Errorf("refreshSecret=%q: own refresh token rejected: %v", refreshSecret, err)
+		}
+	}
+}
+
+// The type claim is checked on its own, independent of the signing key.
+func TestValidateRefreshToken_ChecksType(t *testing.T) {
+	svc := newTestJWT()
+	// An access-type token signed with the refresh key.
+	svc.secret = svc.refreshSecret
+	token, err := svc.GenerateAccessToken(testUser())
+	if err != nil {
+		t.Fatalf("GenerateAccessToken: %v", err)
+	}
+	if _, err := svc.ValidateRefreshToken(token); !errors.Is(err, ErrWrongTokenType) {
+		t.Errorf("err = %v, want ErrWrongTokenType", err)
+	}
+}
+
+func TestGenerateTokenPair_VersionAndRefreshID(t *testing.T) {
+	svc := newTestJWT()
+	user := testUser()
+	user.TokenVersion = 9
+
+	first, _ := svc.GenerateTokenPair(user)
+	second, _ := svc.GenerateTokenPair(user)
+
+	access, err := svc.ValidateToken(first.AccessToken)
+	if err != nil {
+		t.Fatalf("ValidateToken: %v", err)
+	}
+	refresh, err := svc.ValidateRefreshToken(first.RefreshToken)
+	if err != nil {
+		t.Fatalf("ValidateRefreshToken: %v", err)
+	}
+	if access.TokenVersion != 9 || refresh.TokenVersion != 9 {
+		t.Errorf("token versions = %d, %d; want 9, 9", access.TokenVersion, refresh.TokenVersion)
+	}
+	if first.RefreshID == "" || refresh.ID != first.RefreshID {
+		t.Errorf("refresh id = %q, claim = %q; want equal and not empty", first.RefreshID, refresh.ID)
+	}
+	if first.RefreshID == second.RefreshID {
+		t.Error("two pairs share a refresh token id")
+	}
+	if first.RefreshExpiresAt.IsZero() {
+		t.Error("RefreshExpiresAt is not set")
 	}
 }

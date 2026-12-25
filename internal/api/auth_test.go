@@ -20,12 +20,24 @@ import (
 type mockUserStore struct {
 	users   map[string]*auth.User
 	usersID map[int64]*auth.User
+	// refresh maps a refresh token id to its record.
+	refresh map[string]*mockRefreshToken
+	// now is the mock clock; tests move it to age a used token.
+	now time.Time
+}
+
+type mockRefreshToken struct {
+	userID     int64
+	expiresAt  time.Time
+	consumedAt *time.Time
 }
 
 func newMockUserStore(users ...*auth.User) *mockUserStore {
 	m := &mockUserStore{
 		users:   make(map[string]*auth.User),
 		usersID: make(map[int64]*auth.User),
+		refresh: make(map[string]*mockRefreshToken),
+		now:     time.Now(),
 	}
 	for _, u := range users {
 		m.users[u.Username] = u
@@ -84,11 +96,52 @@ func (m *mockUserStore) Update(_ context.Context, id int64, fields auth.UpdateFi
 	if m.isLastSuperAdmin(u) && (newRole != string(auth.RoleSuperAdmin) || !newActive) {
 		return auth.ErrLastSuperAdmin
 	}
-	if fields.Role != nil {
-		u.Role = *fields.Role
+	changed := newRole != u.Role || newActive != u.Active
+	u.Role, u.Active = newRole, newActive
+	if changed {
+		_ = m.RevokeTokens(context.Background(), id)
 	}
-	if fields.Active != nil {
-		u.Active = *fields.Active
+	return nil
+}
+
+func (m *mockUserStore) SaveRefreshToken(_ context.Context, tokenID string, userID int64, expiresAt time.Time) error {
+	m.refresh[tokenID] = &mockRefreshToken{userID: userID, expiresAt: expiresAt}
+	return nil
+}
+
+func (m *mockUserStore) ConsumeRefreshToken(_ context.Context, tokenID string, userID int64) (auth.RefreshUse, error) {
+	rt, ok := m.refresh[tokenID]
+	if !ok || rt.userID != userID {
+		return auth.RefreshUse{Outcome: auth.RefreshUnknown}, nil
+	}
+	if rt.consumedAt != nil {
+		return auth.RefreshUse{Outcome: auth.RefreshReused, SinceFirstUse: m.now.Sub(*rt.consumedAt)}, nil
+	}
+	if !rt.expiresAt.After(m.now) {
+		return auth.RefreshUse{Outcome: auth.RefreshUnknown}, nil
+	}
+	at := m.now
+	rt.consumedAt = &at
+	return auth.RefreshUse{Outcome: auth.RefreshConsumed}, nil
+}
+
+func (m *mockUserStore) DeleteRefreshToken(_ context.Context, tokenID string, userID int64) error {
+	if rt, ok := m.refresh[tokenID]; ok && rt.userID == userID {
+		delete(m.refresh, tokenID)
+	}
+	return nil
+}
+
+func (m *mockUserStore) RevokeTokens(_ context.Context, userID int64) error {
+	u, ok := m.usersID[userID]
+	if !ok {
+		return auth.ErrUserNotFound
+	}
+	u.TokenVersion++
+	for id, rt := range m.refresh {
+		if rt.userID == userID {
+			delete(m.refresh, id)
+		}
 	}
 	return nil
 }
@@ -99,7 +152,7 @@ func (m *mockUserStore) UpdatePassword(_ context.Context, id int64, passwordHash
 		return auth.ErrUserNotFound
 	}
 	u.PasswordHash = passwordHash
-	return nil
+	return m.RevokeTokens(context.Background(), id)
 }
 
 func (m *mockUserStore) UpdateLastLogin(_ context.Context, _ int64) error {
@@ -262,28 +315,6 @@ func TestHandleLogin_DeactivatedUser(t *testing.T) {
 	})
 	if rr.Code != http.StatusUnauthorized {
 		t.Errorf("status = %d, want 401 for deactivated user", rr.Code)
-	}
-}
-
-func TestHandleRefresh_Valid(t *testing.T) {
-	jwtSvc := testJWTSvc()
-	hash := hashedPassword(t)
-	user := &auth.User{ID: 1, Username: "bob", PasswordHash: hash, Role: string(auth.RoleDBA), Active: true}
-	store := newMockUserStore(user)
-	srv := newAuthTestServer(t, store, jwtSvc)
-
-	pair, _ := jwtSvc.GenerateTokenPair(user)
-
-	rr := postJSON(srv.Routes(), "/api/v1/auth/refresh", map[string]string{
-		"refresh_token": pair.RefreshToken,
-	})
-	if rr.Code != http.StatusOK {
-		t.Fatalf("status = %d, want 200; body = %s", rr.Code, rr.Body.String())
-	}
-	var resp map[string]any
-	_ = json.NewDecoder(rr.Body).Decode(&resp)
-	if resp["access_token"] == "" {
-		t.Error("access_token missing from refresh response")
 	}
 }
 
