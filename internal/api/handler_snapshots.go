@@ -478,8 +478,7 @@ func (s *APIServer) handleManualSnapshotCapture(w http.ResponseWriter, r *http.R
 	if err != nil {
 		s.logger.ErrorContext(r.Context(), "failed to capture pgss snapshot",
 			"instance_id", instanceID, "error", err)
-		writeError(w, http.StatusInternalServerError, "internal",
-			fmt.Sprintf("failed to capture snapshot: %s", err))
+		writeError(w, http.StatusInternalServerError, "internal", "failed to capture snapshot")
 		return
 	}
 

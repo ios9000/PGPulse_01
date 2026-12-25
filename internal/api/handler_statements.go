@@ -99,23 +99,13 @@ func (s *APIServer) handleStatements(w http.ResponseWriter, r *http.Request) {
 		limit = v
 	}
 
-	conn, err := s.connProvider.ConnFor(r.Context(), instanceID)
-	if err != nil {
-		s.logger.ErrorContext(r.Context(), "failed to get connection for statements",
-			"instance_id", instanceID, "error", err)
-		writeError(w, http.StatusBadGateway, "connection_error",
-			"failed to connect to instance")
+	// Pooled connection; its statement_timeout is 5 s.
+	pc, ok := s.acquireReadConn(w, r, instanceID, "statements")
+	if !ok {
 		return
 	}
-	defer func() { _ = conn.Close(r.Context()) }()
-
-	if _, err := conn.Exec(r.Context(), "SET LOCAL statement_timeout = '5s'"); err != nil {
-		s.logger.ErrorContext(r.Context(), "failed to set statement_timeout",
-			"instance_id", instanceID, "error", err)
-		writeError(w, http.StatusInternalServerError, "internal_error",
-			"failed to configure connection")
-		return
-	}
+	defer pc.Release()
+	conn := pc.Conn()
 
 	// Check if pg_stat_statements extension is installed.
 	var extExists bool

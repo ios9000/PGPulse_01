@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"io/fs"
 	"log/slog"
-	"net/http"
 	"net/url"
 	"os"
 	"os/signal"
@@ -51,6 +50,8 @@ func main() {
 	flagNoAuth := flag.Bool("no-auth", false, "Disable authentication (the server then listens on loopback only)")
 	flagAllowRemoteNoAuth := flag.Bool("allow-remote-no-auth", false,
 		"With authentication disabled, allow listening on a non-loopback address. Every request is served as super_admin.")
+	flagInsecureHTTP := flag.Bool("insecure-http", false,
+		"Allow plain HTTP on a non-loopback address (for a server behind a TLS-terminating reverse proxy)")
 	flagConfig := flag.String("config", "pgpulse.yml", "Config file path")
 	flag.Parse()
 
@@ -132,7 +133,26 @@ func main() {
 				"anyone who can reach this address has super_admin access", "listen", listen)
 		}
 		cfg.Server.Listen = listen
+
+		// Plain HTTP is served on loopback only, unless the operator says
+		// that TLS is terminated in front of the server.
+		if *flagInsecureHTTP {
+			cfg.Server.AllowInsecureHTTP = true
+		}
+		if transportErr := config.CheckTransport(cfg.Server.Listen, cfg.Server.TLSEnabled(),
+			cfg.Server.AllowInsecureHTTP); transportErr != nil {
+			logger.Error("unsafe transport", "err", transportErr)
+			os.Exit(1)
+		}
+		if !cfg.Server.TLSEnabled() && cfg.Server.AllowInsecureHTTP {
+			logger.Warn("serving plain HTTP: passwords, tokens and instance DSNs are sent unencrypted "+
+				"unless a reverse proxy in front of this address terminates TLS", "listen", cfg.Server.Listen)
+		}
 	}
+
+	// Live mode without a config file skips config.Load, so the timeouts and
+	// size limits get their defaults here.
+	cfg.Server.ApplyDefaults()
 
 	// Reconfigure logger with the level from config.
 	level, err := parseLogLevel(cfg.Server.LogLevel)
@@ -227,6 +247,8 @@ func main() {
 			RetentionDays:     cfg.SettingsSnapshot.RetentionDays,
 		}, snapshotStore)
 		_ = snapshotCollector // used later by orchestrator integration
+		startRetention(ctx, logger, "settings snapshot", "settings_snapshot.retention_days",
+			cfg.SettingsSnapshot.RetentionDays, snapshotStore.Cleanup)
 
 		// M8_03: ML anomaly detector bootstrap.
 		var mlDetector *ml.Detector
@@ -358,6 +380,8 @@ func main() {
 		var rcaStore rca.IncidentStore = rca.NewNullIncidentStore()
 		if cfg.RCA.Enabled {
 			rcaStore = rca.NewPGIncidentStore(pgPool)
+			startRetention(ctx, logger, "rca incident", "rca.retention_days",
+				cfg.RCA.RetentionDays, rcaStore.Cleanup)
 
 			rcaCfg := rca.RCAConfig{
 				Enabled:                  cfg.RCA.Enabled,
@@ -445,6 +469,8 @@ func main() {
 			fbWorker := playbook.NewFeedbackWorker(pbStore, alertHistoryStore, cfg.Playbooks.ImplicitFeedbackWindow, logger)
 			fbWorker.Start(ctx)
 			defer fbWorker.Stop()
+			startRetention(ctx, logger, "playbook run", "playbooks.run_retention_days",
+				cfg.Playbooks.RunRetentionDays, pbStore.CleanOldRuns)
 			logger.Info("playbook subsystem initialized",
 				"seed_count", len(playbook.BuiltinPlaybooks()),
 			)
@@ -507,11 +533,9 @@ func main() {
 
 			warnPlaceholderAdminPassword(ctx, userStore, cfg.Auth.InitialAdmin, logger)
 
-			refreshSecret := cfg.Auth.RefreshSecret
-			if refreshSecret == "" {
-				refreshSecret = cfg.Auth.JWTSecret
-			}
-			jwtSvc := auth.NewJWTService(cfg.Auth.JWTSecret, refreshSecret, cfg.Auth.AccessTokenTTL, cfg.Auth.RefreshTokenTTL)
+			// An empty refresh_secret makes the service derive a separate
+			// refresh key from jwt_secret; the two are never the same key.
+			jwtSvc := auth.NewJWTService(cfg.Auth.JWTSecret, cfg.Auth.RefreshSecret, cfg.Auth.AccessTokenTTL, cfg.Auth.RefreshTokenTTL)
 			apiServer := api.New(cfg, store, pinger, jwtSvc, userStore, logger,
 				alertRuleStore, alertHistoryStore, apiEvaluator, notifierRegistry, instanceStore,
 				false, 0, auth.AuthEnabled)
@@ -713,16 +737,15 @@ func startServer(ctx context.Context, stop context.CancelFunc, cfg config.Config
 		return
 	}
 
-	httpServer := &http.Server{
-		Addr:         cfg.Server.Listen,
-		Handler:      chiRouter,
-		ReadTimeout:  cfg.Server.ReadTimeout,
-		WriteTimeout: cfg.Server.WriteTimeout,
+	httpServer, err := newHTTPServer(cfg.Server, chiRouter)
+	if err != nil {
+		logger.Error("failed to set up HTTP server", "err", err)
+		os.Exit(1)
 	}
 
 	go func() {
-		logger.Info("starting HTTP server", "address", cfg.Server.Listen)
-		if err := httpServer.ListenAndServe(); err != nil && err != http.ErrServerClosed {
+		logger.Info("starting HTTP server", "address", cfg.Server.Listen, "tls", cfg.Server.TLSEnabled())
+		if err := serveHTTP(httpServer); err != nil {
 			logger.Error("HTTP server error", "err", err)
 		}
 	}()

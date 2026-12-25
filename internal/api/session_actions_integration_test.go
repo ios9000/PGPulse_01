@@ -5,12 +5,14 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"strconv"
 	"testing"
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/ios9000/PGPulse_01/internal/audit"
 	"github.com/ios9000/PGPulse_01/internal/auth"
@@ -21,6 +23,11 @@ type monConnProvider struct{ cfg *pgx.ConnConfig }
 
 func (p monConnProvider) ConnFor(ctx context.Context, _ string) (*pgx.Conn, error) {
 	return pgx.ConnectConfig(ctx, p.cfg.Copy())
+}
+
+// ReadConnFor is not used by the session actions under test.
+func (p monConnProvider) ReadConnFor(context.Context, string) (*pgxpool.Conn, error) {
+	return nil, errors.New("monConnProvider: pooled reads are not provided")
 }
 
 func (p monConnProvider) ConnForDB(ctx context.Context, id, _ string) (*pgx.Conn, error) {

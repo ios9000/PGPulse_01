@@ -25,6 +25,7 @@ func setupAlertDB(t *testing.T) *pgxpool.Pool {
 		postgres.WithDatabase("pgpulse_test"),
 		postgres.WithUsername("pgpulse"),
 		postgres.WithPassword("secret"),
+		postgres.BasicWaitStrategies(),
 	)
 	if err != nil {
 		t.Fatalf("start postgres container: %v", err)

@@ -735,11 +735,14 @@ func (s *PGStore) ListCompletedRunsWithoutFeedback(ctx context.Context, since ti
 	return runs, nil
 }
 
-// CleanOldRuns deletes runs older than the given duration.
+// CleanOldRuns deletes runs older than the given duration, together with their
+// step records (ON DELETE CASCADE). A finished run is aged by completed_at; a
+// run that never finished is aged by its last update, so abandoned runs do not
+// stay forever.
 func (s *PGStore) CleanOldRuns(ctx context.Context, olderThan time.Duration) (int64, error) {
 	cutoff := time.Now().Add(-olderThan)
 	tag, err := s.pool.Exec(ctx,
-		`DELETE FROM playbook_runs WHERE completed_at IS NOT NULL AND completed_at < $1`, cutoff)
+		`DELETE FROM playbook_runs WHERE COALESCE(completed_at, updated_at) < $1`, cutoff)
 	if err != nil {
 		return 0, fmt.Errorf("clean old runs: %w", err)
 	}

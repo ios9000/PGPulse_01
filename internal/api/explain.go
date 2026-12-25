@@ -185,10 +185,13 @@ func (s *APIServer) handleExplain(w http.ResponseWriter, r *http.Request) {
 
 	conn, err := s.connProvider.ConnForDB(ctx, instanceID, req.Database)
 	if err != nil {
+		if isInstanceBusy(err) {
+			writeInstanceBusy(w)
+			return
+		}
 		s.logger.ErrorContext(ctx, "failed to connect for explain",
 			"instance_id", instanceID, "database", req.Database, "error", err)
-		writeError(w, http.StatusBadGateway, "connection_error",
-			fmt.Sprintf("cannot connect to database %q: %v", req.Database, err))
+		writeError(w, http.StatusBadGateway, "connection_error", "cannot connect to the database")
 		return
 	}
 	defer func() { _ = conn.Close(ctx) }()
@@ -217,7 +220,8 @@ func (s *APIServer) handleExplain(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusBadRequest, "side_effect_function", err.Error())
 			return
 		}
-		writeError(w, http.StatusUnprocessableEntity, "explain_error", err.Error())
+		writeError(w, http.StatusUnprocessableEntity, "explain_error",
+			statementErrorMessage(err, "EXPLAIN failed; see the server log"))
 		return
 	}
 

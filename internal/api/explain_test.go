@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/ios9000/PGPulse_01/internal/auth"
 )
@@ -86,6 +87,11 @@ func TestCheckExplainQuery(t *testing.T) {
 
 // countingConnProvider refuses every connection and counts the attempts.
 type countingConnProvider struct{ calls atomic.Int32 }
+
+func (p *countingConnProvider) ReadConnFor(context.Context, string) (*pgxpool.Conn, error) {
+	p.calls.Add(1)
+	return nil, errors.New("test: no database")
+}
 
 func (p *countingConnProvider) ConnFor(context.Context, string) (*pgx.Conn, error) {
 	p.calls.Add(1)

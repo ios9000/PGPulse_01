@@ -22,11 +22,30 @@ interface AuthState {
   login: (username: string, password: string) => Promise<void>
   logout: () => void
   refresh: () => Promise<boolean>
+  setTokens: (accessToken: string, refreshToken: string, expiresIn: number) => void
   initialize: () => Promise<void>
   scheduleRefresh: (expiresIn: number) => void
 }
 
 let refreshTimer: ReturnType<typeof setTimeout> | null = null
+
+// A refresh token can be exchanged only once (the server rotates it), so
+// concurrent callers in this tab must share one request.
+let refreshInFlight: Promise<boolean> | null = null
+
+type RefreshResult =
+  | { ok: true; data: { access_token: string; refresh_token?: string; expires_in: number } }
+  | { ok: false; status: number }
+
+async function exchangeRefreshToken(apiBase: string, refreshToken: string): Promise<RefreshResult> {
+  const res = await fetch(`${apiBase}/auth/refresh`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ refresh_token: refreshToken }),
+  })
+  if (!res.ok) return { ok: false, status: res.status }
+  return { ok: true, data: await res.json() }
+}
 
 export const useAuthStore = create<AuthState>()((set, get) => ({
   accessToken: null,
@@ -81,7 +100,18 @@ export const useAuthStore = create<AuthState>()((set, get) => ({
       clearTimeout(refreshTimer)
       refreshTimer = null
     }
+    const refreshToken = localStorage.getItem(REFRESH_TOKEN_KEY)
     localStorage.removeItem(REFRESH_TOKEN_KEY)
+    if (refreshToken) {
+      // Best effort: tell the server to forget the refresh token.
+      const API_BASE = import.meta.env.VITE_API_BASE_URL || '/api/v1'
+      fetch(`${API_BASE}/auth/logout`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ refresh_token: refreshToken }),
+        keepalive: true,
+      }).catch(() => {})
+    }
     set({
       accessToken: null,
       user: null,
@@ -91,54 +121,77 @@ export const useAuthStore = create<AuthState>()((set, get) => ({
     })
   },
 
-  refresh: async () => {
-    const refreshToken = localStorage.getItem(REFRESH_TOKEN_KEY)
-    if (!refreshToken) return false
+  setTokens: (accessToken: string, refreshToken: string, expiresIn: number) => {
+    localStorage.setItem(REFRESH_TOKEN_KEY, refreshToken)
+    set({ accessToken })
+    get().scheduleRefresh(expiresIn)
+  },
 
-    try {
-      const API_BASE = import.meta.env.VITE_API_BASE_URL || '/api/v1'
-      const res = await fetch(`${API_BASE}/auth/refresh`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ refresh_token: refreshToken }),
-      })
+  refresh: () => {
+    if (refreshInFlight) return refreshInFlight
+    refreshInFlight = (async () => {
+      const refreshToken = localStorage.getItem(REFRESH_TOKEN_KEY)
+      if (!refreshToken) return false
 
-      if (!res.ok) {
-        get().logout()
+      try {
+        const API_BASE = import.meta.env.VITE_API_BASE_URL || '/api/v1'
+        let result = await exchangeRefreshToken(API_BASE, refreshToken)
+
+        if (!result.ok && result.status === 401) {
+          // Another tab may have exchanged the same token a moment ago and
+          // stored its replacement. Try once more with the newer one.
+          const latest = localStorage.getItem(REFRESH_TOKEN_KEY)
+          if (latest && latest !== refreshToken) {
+            result = await exchangeRefreshToken(API_BASE, latest)
+          }
+        }
+
+        if (!result.ok) {
+          if (result.status === 401) {
+            get().logout()
+          }
+          // Any other status is a server or network problem: keep the session.
+          return false
+        }
+
+        const data = result.data
+        if (data.refresh_token) {
+          localStorage.setItem(REFRESH_TOKEN_KEY, data.refresh_token)
+        }
+        set({ accessToken: data.access_token })
+        get().scheduleRefresh(data.expires_in)
+
+        // If user is not loaded yet (page reload), fetch /auth/me
+        if (!get().user) {
+          const meRes = await fetch(`${API_BASE}/auth/me`, {
+            headers: { Authorization: `Bearer ${data.access_token}` },
+          })
+          if (meRes.ok) {
+            const meData = await meRes.json()
+            const role = meData.role as Role
+            const permissions = getPermissions(role)
+            set({
+              user: {
+                id: meData.id,
+                username: meData.username,
+                role,
+                active: meData.active,
+                permissions,
+              },
+              permissions,
+            })
+          }
+        }
+
+        return true
+      } catch {
+        // Network failure: the refresh token may still be good. Keep it.
         return false
       }
-
-      const data = await res.json()
-      set({ accessToken: data.access_token })
-      get().scheduleRefresh(data.expires_in)
-
-      // If user is not loaded yet (page reload), fetch /auth/me
-      if (!get().user) {
-        const meRes = await fetch(`${API_BASE}/auth/me`, {
-          headers: { Authorization: `Bearer ${data.access_token}` },
-        })
-        if (meRes.ok) {
-          const meData = await meRes.json()
-          const role = meData.role as Role
-          const permissions = getPermissions(role)
-          set({
-            user: {
-              id: meData.id,
-              username: meData.username,
-              role,
-              active: meData.active,
-              permissions,
-            },
-            permissions,
-          })
-        }
-      }
-
-      return true
-    } catch {
-      get().logout()
-      return false
-    }
+    })().finally(() => {
+      refreshInFlight = null
+    })
+    return refreshInFlight
   },
 
   initialize: async () => {

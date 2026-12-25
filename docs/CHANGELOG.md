@@ -28,6 +28,150 @@ Findings 4.1 and 4.2 of `docs/security/REVIEW-2026-11.md`, and the approval part
 
 ---
 
+## [M17 security fix 9] — 2026-12-25 — sign-in tokens can be revoked
+
+Fix 9 of `docs/security/REVIEW-2026-11.md` (finding 1.4).
+
+### Changed (breaking: every user signs in again after the upgrade)
+- **Tokens carry a version.** Each user has a `token_version` (migration `029_token_revocation.sql`), embedded in every access and refresh token and compared on every authenticated request and on `/auth/refresh`. A password change, an admin password reset, a role change, deactivation and deletion end the user's tokens at once instead of when they expire. Tokens issued before the upgrade carry no version and are refused, so everyone signs in once more.
+- **Refresh tokens are single-use.** `/auth/refresh` now returns a new `refresh_token` together with the access token and the old one stops working. A refresh token presented again more than 10 seconds after its first use is treated as stolen: every token of that user is revoked and the event is logged. Within 10 seconds the second request is only refused, which is what two browser tabs racing look like.
+- **Refresh tokens never share a key with access tokens.** With `auth.refresh_secret` empty, a separate refresh key is derived from `auth.jwt_secret`, so existing configs keep working and an access token is no longer accepted by `/auth/refresh`. A configured `auth.refresh_secret` must be at least 32 characters and different from `auth.jwt_secret`; startup fails otherwise.
+- `/auth/refresh` checks the token's `type` claim.
+- `PUT /auth/me/password` returns a new token pair, so the session that changed the password continues and all others end.
+- API clients that call `/auth/refresh` must store the returned `refresh_token`. The web UI does.
+
+### Added
+- `POST /auth/logout` takes a `refresh_token` and forgets it. The web UI calls it on sign-out.
+- Table `auth_refresh_tokens` holds the id and expiry of issued refresh tokens (no token material). Expired rows are removed at the next sign-in.
+
+### Notes
+- An authenticated request reads the user at most once per 15 seconds (in-memory cache). Changes made through the API apply to the next request; a change made by another server process or directly in the database is seen within 15 seconds.
+- If the user cannot be read (storage down), authenticated requests get 503, not 401.
+- Migration numbers 023 to 028 were reserved for the other M17 hardening pull requests, and most of them turned out to need no migration, so a gap stays before 029. Migrations apply in name order and are tracked by name, so the gap is harmless.
+
+---
+
+## [Security fix 10] — 2026-12-25 — instance DSNs are validated and raw errors stay in the log
+
+Findings 5.2 and 5.5 of `docs/security/REVIEW-2026-11.md`.
+
+### Changed (breaking for some API clients)
+- **Instance DSNs sent through the API are validated** in create, update, CSV import and the connection test. Only `host`, `port`, `user`, `password`, `dbname` and `sslmode` are accepted; any other parameter (`sslrootcert`, `sslcert`, `sslkey`, `passfile`, `service`, `hostaddr`, `options`, `connect_timeout`, `application_name`, `target_session_attrs` and the rest) is refused with `400 invalid_dsn`, as are a missing host or user and a list of several hosts.
+- **Unix-socket hosts are refused** unless the new `server.allow_unix_socket_dsn: true` is set.
+- The DSN is stored in one canonical `postgres://` form rebuilt from the accepted parts, so a keyword/value DSN comes back as a URL. A DSN without a password no longer picks up `PGPASSWORD` from the PGPulse process environment; `~/.pgpass` still applies.
+- **`POST /instances/{id}/test` returns a category** (`ok`, `unreachable`, `auth_failed`, `tls_failed`, `failed`) and a fixed short message in `error`, not the driver's error text.
+- **API errors no longer carry driver, database or network error text.** Playbook, snapshot, notification-test and connection failures return a stable code and a short message; the detail goes to the server log with the request ID. Where a caller's own statement fails (`/explain`, plan capture, a playbook step) the answer is PostgreSQL's message and SQLSTATE for that statement and nothing else.
+
+### Not changed
+- Instances in the config file and DSNs already stored are not re-validated; the orchestrator connects to them as before.
+- There is no allow-list of networks, so the connection test still shows a caller with `instance_mgmt` whether a host and port are reachable.
+
+---
+
+## [Security fix 13] — 2026-12-25 — pooled, capped API connections and a working statement timeout
+
+Fix 13 of `docs/security/REVIEW-2026-11.md` (findings 7.2 and 7.3).
+
+### Fixed
+- **API reads no longer open a connection per request.** Wait events, long transactions, locks, progress, statements, replication and logical replication are served from a per-instance pool of at most 3 connections (`application_name=pgpulse_api`), created on first use and closed after 5 idle minutes.
+- **Dedicated API connections are capped at 2 per instance.** Playbook steps, `/explain`, plan capture, settings snapshots, session cancel and terminate, the forecast queries and the per-database part of logical replication share that limit. The API can therefore hold at most 5 connections on a monitored instance, whatever the number of requests.
+- **`503 instance_busy` with `Retry-After: 1`** when a request waits 3 seconds without getting a connection. Before, each request dialled the monitored server, so concurrent requests could use up its `max_connections`.
+- **The 5-second statement timeout on dashboard reads takes effect.** It was set with `SET LOCAL` outside a transaction, which PostgreSQL ignores. It is now a startup parameter of the pooled connections, and a session-level `SET` on the per-database logical replication connections.
+
+### Changed
+- The per-database logical replication queries appear on the monitored server as `pgpulse_api`, not `pgpulse_logical_repl`.
+- A slow dashboard query on a monitored instance is now cancelled after 5 seconds and the route answers 500, where it used to run as long as the HTTP request lived.
+
+### Docs
+- README: the connections PGPulse holds per instance, and `CONNECTION LIMIT` on the monitoring role as a backstop. `docs/security/VETTING.md` describes the new connection model.
+
+### Not in this change
+- The per-user rate limit for routes that reach a monitored instance (also suggested in 7.2) is left to the rate limiter work of fix 8.
+- The collector pool default stays 5; `.claude/rules/security.md` still says 3.
+
+---
+
+## [Security fix 8] — 2026-12-25 — login rate limiter keyed on the real peer address
+
+Fix 8 of `docs/security/REVIEW-2026-11.md` (finding 1.3).
+
+### Changed (breaking for deployments behind a reverse proxy)
+- **The login rate limit no longer believes `X-Forwarded-For` or `X-Real-IP` from any client.** The client address is the TCP peer unless the peer is listed in the new `server.trusted_proxies` (IP addresses or CIDR ranges, empty by default). A deployment behind nginx, HAProxy or a load balancer must list the proxy there; until it does, all users share the proxy's address and one limit of 10 failed logins per 15 minutes. The server logs one warning when a login arrives with forwarding headers and the list is empty.
+- For a trusted proxy, `X-Forwarded-For` is read from the right and the first address that is not a trusted proxy is the client, so entries a client adds itself are ignored. A range that trusts every address (`0.0.0.0/0`, `::/0`) and entries that are not IP addresses stop the server at startup.
+- IPv6 clients are limited per /64, not per address.
+
+### Added
+- **Per-username limit:** 50 failed logins per username in the window, counted across all addresses, applied to unknown usernames too. A correct login clears it. While a username is limited, the right password is refused as well, so a distributed attacker can lock an account out for the window; `auth.login_rate_limit.per_username: -1` turns the limit off.
+- `auth.login_rate_limit` (`per_ip`, `per_username`, `window`), defaults 10, 50 and 15m.
+
+### Fixed
+- **Limiter memory is bounded.** Expired keys are swept at least once a minute while the limiter is in use, a key holds at most as many timestamps as its limit, and each limiter tracks at most 20,000 keys; beyond that, new keys share one counter instead of growing the table or pushing out existing counters.
+
+### Not changed
+- `/auth/refresh` is not rate-limited. Counters are in memory: they reset on restart and are not shared between servers.
+
+---
+
+## [Security fix 12] — 2026-12-25 — request limits, explicit server timeouts, optional TLS
+
+Finding 7.1 of `docs/security/REVIEW-2026-11.md`.
+
+### Changed (breaking for servers that listen on a non-loopback address)
+- **Plain HTTP is served on loopback only.** A server whose `server.listen` is not a loopback address (`:8080` counts, it means all interfaces) refuses to start unless one of these is set: `server.tls_cert` with `server.tls_key`, or `server.allow_insecure_http: true` (the `--insecure-http` flag does the same) for a server behind a TLS-terminating reverse proxy. The error message names all three ways out. Docker Compose and the demo provisioning script set `allow_insecure_http: true`, so they start as before.
+- **Request bodies are limited.** 1 MiB on every route (`server.max_body_bytes`); the CSV instance import takes 8 MiB (`server.bulk_import_max_body_bytes`) and at most 1000 rows per request (`server.bulk_import_max_rows`). A larger request gets `413` with code `body_too_large` or `too_many_rows`, and an import over either limit creates nothing.
+
+### Added
+- **Optional TLS.** With `server.tls_cert` and `server.tls_key` the server speaks HTTPS only (TLS 1.2 or newer, HTTP/2) and sends `Strict-Transport-Security`. The certificate is loaded at startup: a missing file or a mismatched key stops the server with an error. A renewed certificate needs a restart.
+- `server.read_header_timeout` (10 s), `server.idle_timeout` (120 s) and `server.max_header_bytes` (64 KiB) are set explicitly; before, the first two fell back to `read_timeout` and the third to 1 MiB.
+
+### Fixed
+- Live mode without a config file ran with no read, write or shutdown timeout at all, because the defaults were applied only when a config file was loaded.
+- The CSV import looped forever when the request body could not be read to the end (a dropped connection). It now answers `400`.
+
+### Not covered
+- The agent (`pgpulse-agent`) still serves plain HTTP without authentication.
+- `PGPULSE_SERVER_*` environment overrides do not reach settings whose name contains an underscore (`tls_cert`, `allow_insecure_http`, and older ones such as `log_level`); set them in the config file.
+
+---
+
+## [Security fix 11] — 2026-12-25 — dependency upgrades and vulnerability scans in CI
+
+Fix 11 of `docs/security/REVIEW-2026-11.md` (finding 6.1).
+
+### Changed
+- **Go 1.26, toolchain pinned to go1.26.12** (`go.mod`). The review asked for the latest patch of the 1.25 line, but that line no longer receives fixes: on go1.25.14, its last release, `govulncheck` still reports standard-library vulnerabilities reachable from PGPulse (`net/http`, `crypto/x509`, `crypto/tls`), all fixed only in 1.26. Building from source now needs Go 1.26; the Docker builder image is `golang:1.26-alpine`.
+- **pgx v5.8.0 → v5.13.0** (fixes GO-2026-5004, SQL injection through placeholder confusion with dollar-quoted strings) and **`golang.org/x/text` v0.34.0 → v0.45.0** (GO-2026-5970, GO-2026-6629). `puddle` and `x/sync` move with them.
+- **React Router 6 → 7.18.8.** The review expected a fix inside version 6; advisories published since (open redirects, a ReDoS in route matching) are fixed only in 7.18.3 and later. No source change was needed: the app uses `BrowserRouter` through `react-router-dom`, which version 7 still provides.
+- **Apache ECharts 5.6 → 6.1.0** (cross-site scripting advisory). Charts are drawn with the project's own themes and look the same before and after.
+- Frontend build tooling was moved to patched versions within its current major versions (`vite`, `cross-spawn` and others).
+
+### Added
+- **CI scans.** `govulncheck` (fails on a vulnerability PGPulse code can reach) and `npm audit --omit=dev` (fails on any advisory in a package shipped in the UI) run on every push and pull request and weekly. A standard-library finding means the `toolchain` line in `go.mod` needs the next patch release.
+
+### Fixed
+- Tooltips built as HTML strings (RCA causal graph, query detail panel) escape the values they interpolate.
+- `internal/alert` integration tests wait for PostgreSQL to accept connections before connecting.
+
+### Known limits
+- Go 1.26 stops receiving fixes when Go 1.28 is released (expected February 2027); the weekly scan will start failing on the standard library then, and the fix is to move the Go line again.
+- `npm audit` still reports five advisories in test tooling (`vitest`, `jsdom`) that need major upgrades. They are not shipped in the binary and are not scanned in CI.
+
+---
+
+## [M17 retention] — 2026-12-25 — the three remaining retention settings delete old rows
+
+### Fixed
+- `settings_snapshot.retention_days`, `rca.retention_days` and `playbooks.run_retention_days` were read from the config but nothing used them, so settings snapshots, RCA incidents and playbook runs were never deleted. Each now has a cleanup that runs once at startup and then every hour. A negative value keeps everything.
+- **Settings snapshots:** snapshots older than the setting are deleted, except the newest snapshot of each instance, which is always kept. The default is now 90 days (the setting had no default before).
+- **RCA incidents:** incidents created before the cutoff are deleted. The cleanup runs only while `rca.enabled` is true.
+- **Playbook runs:** a finished run is deleted by its completion time. A run that never finished is deleted once it has not been updated for the retention period; before, the unused cleanup would have kept abandoned runs forever. Step records go with their run. The cleanup runs only while `playbooks.enabled` is true.
+
+### Upgrade note
+- **The first start after the upgrade deletes settings snapshots, RCA incidents and playbook runs older than 90 days** unless the settings say otherwise. To keep older rows, raise the values before upgrading, or set them to `-1`.
+- A recommendation that was raised from an RCA incident keeps that incident's id after the incident is deleted, so its link to the incident stops resolving.
+
+---
+
 ## [M16 complete] — 2026-12-25 — Cut the anchor is closed
 
 All M16 items in `docs/roadmap.md` are done; the entries below this one describe them. Not verified in the repository and carried into M17: the demo provisioning fix on a fresh VM, and the agent OS metrics path against a live server. The starting plan for M17, approved on 2026-12-25, is in `docs/iterations/M17_00_12252026_starting-plan/M17_00_plan.md`. `docs/CODEBASE_DIGEST.md` is brought up to master `ff0c7ad`, and the M16 save point is `docs/save-points/SAVEPOINT_M16_20261225.md` (also `LATEST.md`).

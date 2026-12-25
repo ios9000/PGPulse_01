@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"sync"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 )
@@ -216,4 +217,24 @@ func (s *PGSnapshotStore) LatestSnapshot(ctx context.Context, instanceID string)
 		return nil, err
 	}
 	return s.GetSnapshot(ctx, id)
+}
+
+// Cleanup deletes snapshots captured more than olderThan ago and returns how
+// many were removed. The newest snapshot of each instance is always kept, so
+// an instance that has not been captured for a long time still has a baseline
+// to compare against.
+func (s *PGSnapshotStore) Cleanup(ctx context.Context, olderThan time.Duration) (int64, error) {
+	cutoff := time.Now().Add(-olderThan)
+	tag, err := s.pool.Exec(ctx, `
+		DELETE FROM settings_snapshots s
+		WHERE s.captured_at < $1
+		  AND EXISTS (
+			SELECT 1 FROM settings_snapshots newer
+			WHERE newer.instance_id = s.instance_id
+			  AND (newer.captured_at, newer.id) > (s.captured_at, s.id)
+		  )`, cutoff)
+	if err != nil {
+		return 0, fmt.Errorf("delete old settings snapshots: %w", err)
+	}
+	return tag.RowsAffected(), nil
 }

@@ -95,11 +95,41 @@ type EmailConfig struct {
 type AuthConfig struct {
 	Enabled         bool                `koanf:"enabled"`           // default: true when storage.dsn is set, false otherwise
 	JWTSecret       string              `koanf:"jwt_secret"`        // required when enabled
-	RefreshSecret   string              `koanf:"refresh_secret"`    // separate secret for refresh tokens; defaults to jwt_secret
+	RefreshSecret   string              `koanf:"refresh_secret"`    // separate secret for refresh tokens; empty derives one from jwt_secret
 	AccessTokenTTL  time.Duration       `koanf:"access_token_ttl"`  // default 24h
 	RefreshTokenTTL time.Duration       `koanf:"refresh_token_ttl"` // default 168h (7d)
 	BcryptCost      int                 `koanf:"bcrypt_cost"`       // default 12
 	InitialAdmin    *InitialAdminConfig `koanf:"initial_admin"`
+	LoginRateLimit  LoginRateLimitConfig `koanf:"login_rate_limit"`
+}
+
+// LoginRateLimitConfig bounds failed logins on POST /auth/login. A client or
+// username that reaches its limit gets 429 until its oldest failure leaves the
+// window.
+type LoginRateLimitConfig struct {
+	// PerIP is the number of failed logins allowed per client address
+	// (per /64 for IPv6) in Window. Default 10.
+	PerIP int `koanf:"per_ip"`
+	// PerUsername is the number of failed logins allowed per username, from
+	// all addresses together, in Window. Default 50; -1 turns the
+	// per-username limit off.
+	PerUsername int `koanf:"per_username"`
+	// Window is the sliding window. Default 15m.
+	Window time.Duration `koanf:"window"`
+}
+
+// WithDefaults returns c with unset fields replaced by their defaults.
+func (c LoginRateLimitConfig) WithDefaults() LoginRateLimitConfig {
+	if c.PerIP == 0 {
+		c.PerIP = 10
+	}
+	if c.PerUsername == 0 {
+		c.PerUsername = 50
+	}
+	if c.Window == 0 {
+		c.Window = 15 * time.Minute
+	}
+	return c
 }
 
 // InitialAdminConfig holds credentials for the first admin user seeded on startup.
@@ -115,9 +145,91 @@ type ServerConfig struct {
 	LogLevel        string        `koanf:"log_level"`
 	CORSEnabled     bool          `koanf:"cors_enabled"`
 	CORSOrigin      string        `koanf:"cors_origin"`
+	// TrustedProxies lists the IP addresses and CIDR ranges of reverse proxies
+	// whose X-Forwarded-For / X-Real-IP headers are believed. Empty (the
+	// default) means the headers are ignored and the TCP peer is the client.
+	TrustedProxies  []string      `koanf:"trusted_proxies"`
 	ReadTimeout     time.Duration `koanf:"read_timeout"`
 	WriteTimeout    time.Duration `koanf:"write_timeout"`
 	ShutdownTimeout time.Duration `koanf:"shutdown_timeout"`
+	// AllowUnixSocketDSN lets instance DSNs sent through the API use a
+	// Unix-socket directory as host. Off by default: a socket reaches local
+	// databases as the PGPulse OS user.
+	AllowUnixSocketDSN bool `koanf:"allow_unix_socket_dsn"`
+
+	// ReadHeaderTimeout bounds how long a client may take to send the request
+	// headers. IdleTimeout bounds how long a keep-alive connection may sit
+	// between requests. MaxHeaderBytes bounds the size of the request headers.
+	ReadHeaderTimeout time.Duration `koanf:"read_header_timeout"`
+	IdleTimeout       time.Duration `koanf:"idle_timeout"`
+	MaxHeaderBytes    int           `koanf:"max_header_bytes"`
+
+	// MaxBodyBytes is the largest request body any route accepts, except the
+	// CSV bulk import, which has its own limit and a row cap.
+	MaxBodyBytes           int64 `koanf:"max_body_bytes"`
+	BulkImportMaxBodyBytes int64 `koanf:"bulk_import_max_body_bytes"`
+	BulkImportMaxRows      int   `koanf:"bulk_import_max_rows"`
+
+	// TLSCert and TLSKey are paths to a PEM certificate (chain) and its
+	// private key. When both are set the server speaks HTTPS only.
+	TLSCert string `koanf:"tls_cert"`
+	TLSKey  string `koanf:"tls_key"`
+
+	// AllowInsecureHTTP permits plain HTTP on a non-loopback address. It is
+	// meant for a server whose TLS is terminated by a reverse proxy. The
+	// --insecure-http flag sets it too.
+	AllowInsecureHTTP bool `koanf:"allow_insecure_http"`
+}
+
+// Defaults for the HTTP server limits.
+const (
+	DefaultReadTimeout            = 30 * time.Second
+	DefaultWriteTimeout           = 60 * time.Second
+	DefaultShutdownTimeout        = 10 * time.Second
+	DefaultReadHeaderTimeout      = 10 * time.Second
+	DefaultIdleTimeout            = 120 * time.Second
+	DefaultMaxHeaderBytes         = 64 << 10
+	DefaultMaxBodyBytes           = 1 << 20
+	DefaultBulkImportMaxBodyBytes = 8 << 20
+	DefaultBulkImportMaxRows      = 1000
+)
+
+// TLSEnabled reports whether the server is configured to serve HTTPS.
+func (c ServerConfig) TLSEnabled() bool {
+	return c.TLSCert != "" && c.TLSKey != ""
+}
+
+// ApplyDefaults fills every unset timeout and size limit with its default.
+// Load calls it; callers that build a Config without Load (live mode without
+// a config file) must call it themselves.
+func (c *ServerConfig) ApplyDefaults() {
+	if c.ReadTimeout == 0 {
+		c.ReadTimeout = DefaultReadTimeout
+	}
+	if c.WriteTimeout == 0 {
+		c.WriteTimeout = DefaultWriteTimeout
+	}
+	if c.ShutdownTimeout == 0 {
+		c.ShutdownTimeout = DefaultShutdownTimeout
+	}
+	if c.ReadHeaderTimeout == 0 {
+		c.ReadHeaderTimeout = DefaultReadHeaderTimeout
+	}
+	if c.IdleTimeout == 0 {
+		c.IdleTimeout = DefaultIdleTimeout
+	}
+	if c.MaxHeaderBytes == 0 {
+		c.MaxHeaderBytes = DefaultMaxHeaderBytes
+	}
+	if c.MaxBodyBytes == 0 {
+		c.MaxBodyBytes = DefaultMaxBodyBytes
+	}
+	if c.BulkImportMaxBodyBytes == 0 {
+		c.BulkImportMaxBodyBytes = DefaultBulkImportMaxBodyBytes
+	}
+	if c.BulkImportMaxRows == 0 {
+		c.BulkImportMaxRows = DefaultBulkImportMaxRows
+	}
 }
 
 // StorageConfig holds the PGPulse metadata storage settings.
@@ -194,7 +306,10 @@ type SettingsSnapshotConfig struct {
 	Enabled           bool          `koanf:"enabled"`
 	ScheduledInterval time.Duration `koanf:"scheduled_interval"`
 	CaptureOnStartup  bool          `koanf:"capture_on_startup"`
-	RetentionDays     int           `koanf:"retention_days"`
+	// RetentionDays is how many days of settings snapshots to keep. 0 means
+	// the default (90); a negative value disables deletion. The newest
+	// snapshot of each instance is never deleted.
+	RetentionDays int `koanf:"retention_days"`
 }
 
 // MLMetricConfig defines a single metric to track with ML anomaly detection.
@@ -298,6 +413,8 @@ type PlaybooksConfig struct {
 	DefaultStatementTimeout int           `koanf:"default_statement_timeout"`
 	DefaultLockTimeout      int           `koanf:"default_lock_timeout"`
 	ResultRowLimit          int           `koanf:"result_row_limit"`
+	// RunRetentionDays is how many days of playbook runs to keep. 0 means the
+	// default (90); a negative value disables deletion.
 	RunRetentionDays        int           `koanf:"run_retention_days"`
 	ImplicitFeedbackWindow  time.Duration `koanf:"implicit_feedback_window"`
 }

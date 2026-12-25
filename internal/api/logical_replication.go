@@ -76,24 +76,13 @@ func (s *APIServer) handleLogicalReplication(w http.ResponseWriter, r *http.Requ
 		return
 	}
 
-	conn, err := s.connProvider.ConnFor(r.Context(), instanceID)
-	if err != nil {
-		s.logger.ErrorContext(r.Context(), "failed to get connection for logical replication",
-			"instance_id", instanceID, "error", err)
-		writeError(w, http.StatusBadGateway, "connection_error",
-			"failed to connect to instance")
+	// Pooled connection; its statement_timeout is 5 s.
+	pc, ok := s.acquireReadConn(w, r, instanceID, "logical replication")
+	if !ok {
 		return
 	}
-	defer func() { _ = conn.Close(r.Context()) }()
-
-	// Set statement timeout on the main connection.
-	if _, err := conn.Exec(r.Context(), "SET LOCAL statement_timeout = '5s'"); err != nil {
-		s.logger.ErrorContext(r.Context(), "failed to set statement_timeout",
-			"instance_id", instanceID, "error", err)
-		writeError(w, http.StatusInternalServerError, "internal_error",
-			"failed to configure connection")
-		return
-	}
+	defer pc.Release()
+	conn := pc.Conn()
 
 	// Detect PG version — needed for PG 15+ columns in pg_stat_subscription.
 	pgVer, err := version.Detect(r.Context(), conn)
@@ -136,7 +125,7 @@ func (s *APIServer) handleLogicalReplication(w http.ResponseWriter, r *http.Requ
 
 	// For each database, open a temporary connection and query logical replication status.
 	for _, dbName := range databases {
-		subs, err := s.queryDBLogicalReplication(r.Context(), conn, dbName, pgVer, instanceID)
+		subs, err := s.queryDBLogicalReplication(r.Context(), dbName, pgVer, instanceID)
 		if err != nil {
 			s.logger.ErrorContext(r.Context(), "failed to query logical replication for database",
 				"instance_id", instanceID, "database", dbName, "error", err)
@@ -157,7 +146,6 @@ func (s *APIServer) handleLogicalReplication(w http.ResponseWriter, r *http.Requ
 // and queries pending logical replication tables and subscription stats.
 func (s *APIServer) queryDBLogicalReplication(
 	ctx context.Context,
-	mainConn *pgx.Conn,
 	dbName string,
 	pgVer version.PGVersion,
 	instanceID string,
@@ -165,18 +153,16 @@ func (s *APIServer) queryDBLogicalReplication(
 	dbCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 
-	cfg := mainConn.Config().Copy()
-	cfg.Database = dbName
-	cfg.RuntimeParams["application_name"] = "pgpulse_logical_repl"
-
-	dbConn, err := pgx.ConnectConfig(dbCtx, cfg)
+	// A dedicated connection, counted against the instance's connection limit.
+	dbConn, err := s.connProvider.ConnForDB(dbCtx, instanceID, dbName)
 	if err != nil {
 		return nil, fmt.Errorf("connect to %s: %w", dbName, err)
 	}
 	defer func() { _ = dbConn.Close(ctx) }()
 
-	// Set statement timeout on the temp connection.
-	if _, err := dbConn.Exec(dbCtx, "SET LOCAL statement_timeout = '5s'"); err != nil {
+	// Session-level SET: SET LOCAL outside a transaction has no effect. The
+	// connection is closed when this function returns.
+	if _, err := dbConn.Exec(dbCtx, "SET statement_timeout = '5s'"); err != nil {
 		return nil, fmt.Errorf("set timeout on %s: %w", dbName, err)
 	}
 

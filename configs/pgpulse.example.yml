@@ -8,6 +8,26 @@ server:
   log_level: "info"     # debug | info | warn | error
   cors_enabled: false   # Enable for development with separate Vite dev server
   cors_origin: "http://localhost:5173"  # Allowed origin when CORS is enabled
+  allow_unix_socket_dsn: false  # let instance DSNs sent through the API use a Unix-socket directory as host
+  # Reverse proxies (IP addresses or CIDR ranges) whose X-Forwarded-For / X-Real-IP
+  # headers are believed when working out a client's address for the login rate
+  # limit. Leave empty when clients connect directly: the headers are then ignored.
+  # Behind nginx, HAProxy or a load balancer, list its address here, otherwise all
+  # users share the proxy's address and one login limit.
+  trusted_proxies: []   # e.g. ["127.0.0.1", "10.0.0.0/24"]
+  # Plain HTTP is served on a loopback address only. For any other address set
+  # the certificate and key below, or, when a reverse proxy terminates TLS in
+  # front of PGPulse, set allow_insecure_http: true (or pass --insecure-http).
+  # tls_cert: "/etc/pgpulse/tls.crt"   # PEM certificate (chain); HTTPS only when both are set
+  # tls_key: "/etc/pgpulse/tls.key"    # PEM private key; restart the server after renewing
+  # allow_insecure_http: false
+  # Timeouts and size limits (the values shown are the defaults).
+  # read_header_timeout: 10s
+  # idle_timeout: 120s
+  # max_header_bytes: 65536
+  # max_body_bytes: 1048576              # largest request body, 1 MiB
+  # bulk_import_max_body_bytes: 8388608  # CSV instance import, 8 MiB
+  # bulk_import_max_rows: 1000           # CSV instance import, rows per request
 
 # PGPulse metadata storage — where PGPulse persists collected metrics.
 # Must be a PostgreSQL database (with TimescaleDB extension for hypertables).
@@ -26,10 +46,14 @@ storage:
 auth:
   enabled: true
   jwt_secret: ""      # REQUIRED: at least 32 random characters
-  refresh_secret: ""  # separate secret for refresh tokens; defaults to jwt_secret if empty
+  refresh_secret: ""  # optional: 32+ characters, different from jwt_secret; empty derives a separate key from jwt_secret
   access_token_ttl: 24h
   refresh_token_ttl: 168h   # 7 days
   bcrypt_cost: 12
+  login_rate_limit:
+    per_ip: 10        # failed logins per client address (per /64 for IPv6) in the window
+    per_username: 50  # failed logins per username from all addresses together; -1 turns this limit off
+    window: 15m
   initial_admin:
     username: "admin"
     password: ""  # REQUIRED for the first start; hashed on startup. Remove once the admin exists.

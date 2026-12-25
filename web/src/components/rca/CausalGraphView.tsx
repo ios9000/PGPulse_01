@@ -4,6 +4,7 @@ import { Spinner } from '@/components/ui/Spinner'
 import { EmptyState } from '@/components/ui/EmptyState'
 import { GitBranch } from 'lucide-react'
 import { useRCAGraph } from '@/hooks/useRCA'
+import { escapeHtml } from '@/lib/formatters'
 import type { EChartsOption } from 'echarts'
 
 const LAYER_COLORS: Record<string, string> = {
@@ -33,8 +34,8 @@ export function CausalGraphView() {
       },
       tooltip: {
         formatter: () => {
-          const keys = node.metric_keys?.join('<br/>') ?? 'none'
-          return `<b>${node.name}</b><br/>Layer: ${node.layer}<br/>Metrics:<br/>${keys}`
+          const keys = node.metric_keys?.map(escapeHtml).join('<br/>') ?? 'none'
+          return `<b>${escapeHtml(node.name)}</b><br/>Layer: ${escapeHtml(node.layer)}<br/>Metrics:<br/>${keys}`
         },
       },
     }))
@@ -52,7 +53,7 @@ export function CausalGraphView() {
             edge.min_lag_seconds === edge.max_lag_seconds
               ? `${edge.min_lag_seconds}s`
               : `${edge.min_lag_seconds}s - ${edge.max_lag_seconds}s`
-          return `${edge.description}<br/>Lag: ${lag}<br/>Confidence: ${Math.round(edge.base_confidence * 100)}%`
+          return `${escapeHtml(edge.description)}<br/>Lag: ${lag}<br/>Confidence: ${Math.round(edge.base_confidence * 100)}%`
         },
       },
     }))
