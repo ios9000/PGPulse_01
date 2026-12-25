@@ -497,13 +497,14 @@ or `disabled`, and grant only `pg_monitor`.
 
 ### 8.1 Go (`go.mod`)
 
-Go 1.25 (`go.mod:3`). 13 direct requirements (`go.mod:5-19`), 96 indirect.
+Go 1.26 (`go.mod:3`), with the build toolchain pinned to go1.26.12 (`go.mod:5`). 13 direct requirements
+(`go.mod:7-21`), 96 indirect.
 
 | Module | Version | Used in |
 |---|---|---|
 | github.com/go-chi/chi/v5 | v5.2.5 | HTTP router (server) |
 | github.com/golang-jwt/jwt/v5 | v5.2.2 | JWT (server) |
-| github.com/jackc/pgx/v5 | v5.8.0 | PostgreSQL driver |
+| github.com/jackc/pgx/v5 | v5.13.0 | PostgreSQL driver |
 | github.com/knadh/koanf/v2 | v2.3.2 | config |
 | github.com/knadh/koanf/parsers/yaml | v1.1.0 | config |
 | github.com/knadh/koanf/providers/env | v1.1.0 | config |
@@ -525,12 +526,20 @@ reflectwalk, fsnotify, go.yaml.in/yaml/v3, x/crypto, x/sync, x/sys, x/text, gonu
 9 dependencies (@tanstack/react-query, @tanstack/react-query-devtools, echarts, echarts-for-react, lucide-react,
 react, react-dom, react-router-dom, zustand) and 17 devDependencies (build/lint tooling: vite, typescript, eslint,
 tailwindcss, postcss, autoprefixer, prettier, madge and type packages). `web/package-lock.json` is committed and
-resolves 410 packages, 23 of them non-dev. Versions in `package.json` are caret/tilde ranges; reproducible builds rely
+resolves 493 packages, 24 of them non-dev. Versions in `package.json` are caret/tilde ranges; reproducible builds rely
 on `npm ci` with the lockfile. The built `web/dist` is embedded into the Go binary (`web/embed.go:8`;
 `internal/api/static.go:14`), so Node.js and `node_modules` are build-time only. The React Query devtools are rendered
 in production builds (`web/src/main.tsx:4`, `:29`).
 
-### 8.3 Build and deploy artefacts
+### 8.3 Vulnerability scanning
+
+CI (`.github/workflows/ci.yml`) runs `govulncheck ./cmd/... ./internal/...` and, in `web/`, `npm audit --omit=dev` on
+every push and pull request to `master` and once a week. `govulncheck` fails the build on a vulnerability that PGPulse
+code can reach; `npm audit --omit=dev` fails it on any advisory against a package shipped in the UI. Both were clean
+on 2026-12-25. Not covered: frontend build and test tooling (`devDependencies`), where `npm audit` still reports five
+advisories in `vitest` and `jsdom` that need major upgrades, and the desktop build (`-tags desktop`).
+
+### 8.4 Build and deploy artefacts
 
 - `deploy/docker/Dockerfile`: builder `golang:1.23-alpine` (older than `go.mod`'s 1.25), does not build `web/dist`,
   runtime image has no `USER` line, so the process runs as root (`deploy/docker/Dockerfile:2`, `:14-22`).

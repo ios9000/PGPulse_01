@@ -20,6 +20,44 @@ Finding 7.1 of `docs/security/REVIEW-2026-11.md`.
 
 ---
 
+## [Security fix 11] — 2026-12-25 — dependency upgrades and vulnerability scans in CI
+
+Fix 11 of `docs/security/REVIEW-2026-11.md` (finding 6.1).
+
+### Changed
+- **Go 1.26, toolchain pinned to go1.26.12** (`go.mod`). The review asked for the latest patch of the 1.25 line, but that line no longer receives fixes: on go1.25.14, its last release, `govulncheck` still reports standard-library vulnerabilities reachable from PGPulse (`net/http`, `crypto/x509`, `crypto/tls`), all fixed only in 1.26. Building from source now needs Go 1.26; the Docker builder image is `golang:1.26-alpine`.
+- **pgx v5.8.0 → v5.13.0** (fixes GO-2026-5004, SQL injection through placeholder confusion with dollar-quoted strings) and **`golang.org/x/text` v0.34.0 → v0.45.0** (GO-2026-5970, GO-2026-6629). `puddle` and `x/sync` move with them.
+- **React Router 6 → 7.18.8.** The review expected a fix inside version 6; advisories published since (open redirects, a ReDoS in route matching) are fixed only in 7.18.3 and later. No source change was needed: the app uses `BrowserRouter` through `react-router-dom`, which version 7 still provides.
+- **Apache ECharts 5.6 → 6.1.0** (cross-site scripting advisory). Charts are drawn with the project's own themes and look the same before and after.
+- Frontend build tooling was moved to patched versions within its current major versions (`vite`, `cross-spawn` and others).
+
+### Added
+- **CI scans.** `govulncheck` (fails on a vulnerability PGPulse code can reach) and `npm audit --omit=dev` (fails on any advisory in a package shipped in the UI) run on every push and pull request and weekly. A standard-library finding means the `toolchain` line in `go.mod` needs the next patch release.
+
+### Fixed
+- Tooltips built as HTML strings (RCA causal graph, query detail panel) escape the values they interpolate.
+- `internal/alert` integration tests wait for PostgreSQL to accept connections before connecting.
+
+### Known limits
+- Go 1.26 stops receiving fixes when Go 1.28 is released (expected February 2027); the weekly scan will start failing on the standard library then, and the fix is to move the Go line again.
+- `npm audit` still reports five advisories in test tooling (`vitest`, `jsdom`) that need major upgrades. They are not shipped in the binary and are not scanned in CI.
+
+---
+
+## [M17 retention] — 2026-12-25 — the three remaining retention settings delete old rows
+
+### Fixed
+- `settings_snapshot.retention_days`, `rca.retention_days` and `playbooks.run_retention_days` were read from the config but nothing used them, so settings snapshots, RCA incidents and playbook runs were never deleted. Each now has a cleanup that runs once at startup and then every hour. A negative value keeps everything.
+- **Settings snapshots:** snapshots older than the setting are deleted, except the newest snapshot of each instance, which is always kept. The default is now 90 days (the setting had no default before).
+- **RCA incidents:** incidents created before the cutoff are deleted. The cleanup runs only while `rca.enabled` is true.
+- **Playbook runs:** a finished run is deleted by its completion time. A run that never finished is deleted once it has not been updated for the retention period; before, the unused cleanup would have kept abandoned runs forever. Step records go with their run. The cleanup runs only while `playbooks.enabled` is true.
+
+### Upgrade note
+- **The first start after the upgrade deletes settings snapshots, RCA incidents and playbook runs older than 90 days** unless the settings say otherwise. To keep older rows, raise the values before upgrading, or set them to `-1`.
+- A recommendation that was raised from an RCA incident keeps that incident's id after the incident is deleted, so its link to the incident stops resolving.
+
+---
+
 ## [M16 complete] — 2026-12-25 — Cut the anchor is closed
 
 All M16 items in `docs/roadmap.md` are done; the entries below this one describe them. Not verified in the repository and carried into M17: the demo provisioning fix on a fresh VM, and the agent OS metrics path against a live server. The starting plan for M17, approved on 2026-12-25, is in `docs/iterations/M17_00_12252026_starting-plan/M17_00_plan.md`. `docs/CODEBASE_DIGEST.md` is brought up to master `ff0c7ad`, and the M16 save point is `docs/save-points/SAVEPOINT_M16_20261225.md` (also `LATEST.md`).

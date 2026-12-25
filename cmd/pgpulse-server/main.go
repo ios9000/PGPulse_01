@@ -246,6 +246,8 @@ func main() {
 			RetentionDays:     cfg.SettingsSnapshot.RetentionDays,
 		}, snapshotStore)
 		_ = snapshotCollector // used later by orchestrator integration
+		startRetention(ctx, logger, "settings snapshot", "settings_snapshot.retention_days",
+			cfg.SettingsSnapshot.RetentionDays, snapshotStore.Cleanup)
 
 		// M8_03: ML anomaly detector bootstrap.
 		var mlDetector *ml.Detector
@@ -377,6 +379,8 @@ func main() {
 		var rcaStore rca.IncidentStore = rca.NewNullIncidentStore()
 		if cfg.RCA.Enabled {
 			rcaStore = rca.NewPGIncidentStore(pgPool)
+			startRetention(ctx, logger, "rca incident", "rca.retention_days",
+				cfg.RCA.RetentionDays, rcaStore.Cleanup)
 
 			rcaCfg := rca.RCAConfig{
 				Enabled:                  cfg.RCA.Enabled,
@@ -464,6 +468,8 @@ func main() {
 			fbWorker := playbook.NewFeedbackWorker(pbStore, alertHistoryStore, cfg.Playbooks.ImplicitFeedbackWindow, logger)
 			fbWorker.Start(ctx)
 			defer fbWorker.Stop()
+			startRetention(ctx, logger, "playbook run", "playbooks.run_retention_days",
+				cfg.Playbooks.RunRetentionDays, pbStore.CleanOldRuns)
 			logger.Info("playbook subsystem initialized",
 				"seed_count", len(playbook.BuiltinPlaybooks()),
 			)

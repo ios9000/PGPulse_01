@@ -135,6 +135,11 @@ func validate(cfg *Config) error {
 		cfg.Remediation.ForecastUrgencyDelta = 0.5
 	}
 
+	// Settings snapshot defaults.
+	if cfg.SettingsSnapshot.RetentionDays == 0 {
+		cfg.SettingsSnapshot.RetentionDays = 90
+	}
+
 	// Statement snapshots defaults.
 	if cfg.StatementSnapshots.Interval == 0 {
 		cfg.StatementSnapshots.Interval = 30 * time.Minute
