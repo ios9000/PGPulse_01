@@ -117,7 +117,7 @@ Then open <http://localhost:8080> and sign in as `admin` with `PGPULSE_ADMIN_PAS
 ```sql
 CREATE ROLE pgpulse_monitor LOGIN PASSWORD 'your_password';
 GRANT pg_monitor TO pgpulse_monitor;
--- Optional: OS metrics over SQL (os_metrics.method: sql, the default) read /proc with pg_read_file().
+-- Optional, only for the opt-in SQL fallback (os_metrics.method: sql), which reads /proc with pg_read_file().
 -- Both grants are needed; the same two also add the hostname and OS name to the server panel.
 GRANT pg_read_server_files TO pgpulse_monitor;
 GRANT EXECUTE ON FUNCTION pg_read_file(text) TO pgpulse_monitor;
@@ -125,9 +125,9 @@ GRANT EXECUTE ON FUNCTION pg_read_file(text) TO pgpulse_monitor;
 GRANT pg_signal_backend TO pgpulse_monitor;
 ```
 
-`pg_monitor` alone is enough for every PostgreSQL metric. Without the two optional file-read grants PGPulse logs one warning per instance, reports no OS metrics over SQL, and checks again every 10 minutes, so a grant added later is picked up without a restart. The [conformance matrix](docs/conformance/README.md) records this for PostgreSQL 14 to 18.
+`pg_monitor` alone is enough for every PostgreSQL metric. With `os_metrics.method: sql` but without the two file-read grants PGPulse logs one warning per instance, reports no OS metrics over SQL, and checks again every 10 minutes, so a grant added later is picked up without a restart. The [conformance matrix](docs/conformance/README.md) records this for PostgreSQL 14 to 18.
 
-For OS metrics without the file-read grants, run the Linux agent (`cmd/pgpulse-agent`) on the database host. Then set `os_metrics.method: agent` and the instance's `agent_url`.
+OS metrics come from the Linux agent by default (`os_metrics.method: agent`): run `cmd/pgpulse-agent` on the database host and set the instance's `agent_url`. An instance without `agent_url` has no OS metrics, unless PostgreSQL runs on the same Linux machine as PGPulse, and the server logs a warning naming it. Where no agent can be installed, `os_metrics.method: sql` (or `os_metrics_method: sql` on one instance) opts in to reading `/proc` through PostgreSQL, which needs the two file-read grants above.
 
 ## Download
 

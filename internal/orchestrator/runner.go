@@ -99,15 +99,21 @@ func (r *instanceRunner) buildCollectors() {
 		collector.NewCopyProgressCollector(id, v),
 	}
 
-	// OS metrics: resolve method (per-instance override > global > default "sql").
-	osMethod := r.resolveOSMethod()
-
-	// OS agent collector (M6 — graceful degradation if not configured).
-	// Registered when method is "agent" or when an agent_url is explicitly set.
-	osCollector := collector.NewOSCollector(id, r.cfg.DSN, r.cfg.AgentURL)
-
-	// OS SQL collector (M8_11 — reads /proc via pg_read_file).
-	if osMethod == "sql" {
+	// OS metrics: exactly one path per instance (per-instance override > global >
+	// default "agent"). The pg_read_file() path runs only when "sql" is configured.
+	switch r.resolveOSMethod() {
+	case config.OSMetricsMethodAgent:
+		// pgpulse-agent over HTTP, or local procfs when the DSN host is this machine.
+		osCollector := collector.NewOSCollector(id, r.cfg.DSN, r.cfg.AgentURL)
+		if osCollector.Source() == collector.OSSourceNone {
+			r.logger.Warn("no OS metrics for this instance: os_metrics_method is agent but agent_url is not set "+
+				"and the DSN host is not this machine; run pgpulse-agent on the database host and set agent_url, "+
+				"or set os_metrics_method to sql or disabled (see docs/security/VETTING.md)",
+				"instance", id)
+		}
+		high = append(high, osCollector)
+	case config.OSMetricsMethodSQL:
+		// Explicit opt-in: reads /proc via pg_read_file() (M8_11).
 		medium = append(medium, collector.NewOSSQLCollector(id, v))
 	}
 
@@ -123,8 +129,6 @@ func (r *instanceRunner) buildCollectors() {
 		}),
 		r.logger,
 	)
-
-	high = append(high, osCollector)
 
 	medium = append(medium, clusterCollector)
 
@@ -201,15 +205,9 @@ func (r *instanceRunner) queryIC(ctx context.Context) collector.InstanceContext 
 }
 
 // resolveOSMethod returns the effective OS metrics collection method.
-// Per-instance override takes precedence over global config; defaults to "sql".
+// Per-instance override takes precedence over global config; defaults to "agent".
 func (r *instanceRunner) resolveOSMethod() string {
-	if r.cfg.OSMetricsMethod != "" {
-		return r.cfg.OSMetricsMethod
-	}
-	if r.globalOSMethod != "" {
-		return r.globalOSMethod
-	}
-	return "sql"
+	return config.Config{OSMetrics: config.OSMetricsConfig{Method: r.globalOSMethod}}.EffectiveOSMetricsMethod(r.cfg)
 }
 
 // close releases the connection pool and per-DB pools.

@@ -1,6 +1,7 @@
 package config
 
 import (
+	"fmt"
 	"log/slog"
 	"time"
 )
@@ -63,7 +64,7 @@ type RemediationConfig struct {
 
 // OSMetricsConfig holds global OS metrics collection settings.
 type OSMetricsConfig struct {
-	Method string `koanf:"method"` // "sql" (default), "agent", "disabled"
+	Method string `koanf:"method"` // "agent" (default), "sql" (explicit opt-in), "disabled"
 }
 
 // AlertingConfig holds alerting engine settings.
@@ -156,7 +157,7 @@ type InstanceConfig struct {
 	MaxConcurrentDBs int      `koanf:"max_concurrent_dbs"`  // default 5 if zero
 
 	// OS metrics method override (M8_11) — overrides global os_metrics.method for this instance.
-	OSMetricsMethod string `koanf:"os_metrics_method"` // "sql", "agent", "disabled"; empty = use global
+	OSMetricsMethod string `koanf:"os_metrics_method"` // "agent", "sql", "disabled"; empty = use global
 }
 
 // AgentConfig holds configuration for the pgpulse-agent binary.
@@ -310,7 +311,9 @@ const (
 
 // EffectiveOSMetricsMethod returns the OS metrics method that applies to inst:
 // the per-instance os_metrics_method override, else the global os_metrics.method,
-// else "sql". This mirrors instanceRunner.resolveOSMethod in internal/orchestrator/runner.go.
+// else "agent". The pg_read_file() path ("sql") is never chosen implicitly: it
+// has to be named in the config. instanceRunner.resolveOSMethod in
+// internal/orchestrator/runner.go delegates to this function.
 func (c Config) EffectiveOSMetricsMethod(inst InstanceConfig) string {
 	if inst.OSMetricsMethod != "" {
 		return inst.OSMetricsMethod
@@ -318,7 +321,32 @@ func (c Config) EffectiveOSMetricsMethod(inst InstanceConfig) string {
 	if c.OSMetrics.Method != "" {
 		return c.OSMetrics.Method
 	}
-	return OSMetricsMethodSQL
+	return OSMetricsMethodAgent
+}
+
+// validOSMetricsMethod reports whether m is a known OS metrics method.
+// The empty string is valid and means "not set".
+func validOSMetricsMethod(m string) bool {
+	switch m {
+	case "", OSMetricsMethodAgent, OSMetricsMethodSQL, OSMetricsMethodDisabled:
+		return true
+	}
+	return false
+}
+
+// ValidateOSMetrics rejects unknown values of os_metrics.method and
+// instances[].os_metrics_method, so a typo cannot silently switch OS metrics off.
+func (c Config) ValidateOSMetrics() error {
+	if !validOSMetricsMethod(c.OSMetrics.Method) {
+		return fmt.Errorf("os_metrics.method %q must be one of: agent, sql, disabled", c.OSMetrics.Method)
+	}
+	for _, inst := range c.Instances {
+		if !validOSMetricsMethod(inst.OSMetricsMethod) {
+			return fmt.Errorf("instance %q: os_metrics_method %q must be one of: agent, sql, disabled",
+				inst.ID, inst.OSMetricsMethod)
+		}
+	}
+	return nil
 }
 
 // SQLOSMetricsInstances returns the IDs of enabled instances whose effective
@@ -337,7 +365,7 @@ func (c Config) SQLOSMetricsInstances() []string {
 }
 
 // WarnOSMetricsSQL logs a single WARN line at startup when any enabled instance
-// resolves to os_metrics_method "sql", because that path calls pg_read_file()
+// has opted in to os_metrics_method "sql", because that path calls pg_read_file()
 // on the monitored server. It reports whether the warning was logged.
 func WarnOSMetricsSQL(logger *slog.Logger, cfg Config) bool {
 	ids := cfg.SQLOSMetricsInstances()

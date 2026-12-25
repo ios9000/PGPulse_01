@@ -57,6 +57,8 @@ configs:
         listen: ":8080"
       storage:
         dsn: "host=postgres port=5432 dbname=pgpulse user=pgpulse password=${POSTGRES_PASSWORD} sslmode=disable"
+        # The postgres service below is a TimescaleDB image, so the hypertable is on.
+        # On plain PostgreSQL set this to false.
         use_timescaledb: true
       auth:
         enabled: true

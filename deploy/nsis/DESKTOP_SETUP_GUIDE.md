@@ -208,7 +208,7 @@ PGPulse automatically runs migrations on startup to create its schema.
 | `server.listen` | string | `:8080` | HTTP listen address (used in server mode) |
 | `server.log_level` | string | `info` | Log level: debug, info, warn, error |
 | `storage.dsn` | string | _(empty)_ | Storage DB connection string. Empty = live mode (in-memory) |
-| `storage.use_timescaledb` | bool | `true` | Use TimescaleDB hypertables for metric storage |
+| `storage.use_timescaledb` | bool | `false` | Use a TimescaleDB hypertable for metric storage. The example above sets `true`, which needs the extension installed |
 | `storage.retention_days` | int | `30` | How many days of metric history to keep |
 | `auth.enabled` | bool | `true` when `storage.dsn` is set, otherwise `false` | JWT authentication. When off, the HTTP server listens on loopback only |
 | `auth.jwt_secret` | string | _(empty)_ | JWT signing secret (minimum 32 characters) |
@@ -219,7 +219,7 @@ PGPulse automatically runs migrations on startup to create its schema.
 | `remediation.enabled` | bool | `false` | Enable the background advisor |
 | `statement_snapshots.enabled` | bool | `false` | Enable pg_stat_statements snapshot capture |
 | `statement_snapshots.interval` | duration | `30m` | Capture interval |
-| `os_metrics.method` | string | `sql` | OS metrics method: sql, agent, or disabled |
+| `os_metrics.method` | string | `agent` | OS metrics method: agent (needs `instances[].agent_url`), sql (opt-in, reads `/proc` through PostgreSQL), or disabled |
 | `instances[].id` | string | _(required)_ | Unique instance identifier |
 | `instances[].name` | string | _(empty)_ | Display name |
 | `instances[].dsn` | string | _(required)_ | PostgreSQL connection string |

@@ -65,7 +65,7 @@ var devicePattern = regexp.MustCompile(`^(sd[a-z]+|nvme\d+n\d+|vd[a-z]+|xvd[a-z]
 //   - Tier: os
 //   - Question: Is the database host short on CPU, memory or disk throughput, when no agent is installed?
 //   - Views: pg_read_file() on /proc/meminfo, /proc/uptime, /proc/loadavg, /proc/stat, /proc/diskstats
-//   - Collection: 60s (medium group); registered only when os_metrics_method is "sql"
+//   - Collection: 60s (medium group); registered only when os_metrics_method is explicitly "sql"
 //   - PG versions: 14+ (no version gate)
 //   - Privileges: pg_read_server_files plus EXECUTE on pg_read_file(text), on top of pg_monitor.
 //     Without them the collector reports nothing, warns once and re-probes every osSQLDeniedRetry.

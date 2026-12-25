@@ -80,8 +80,8 @@ _No collectors in this tier yet._
 
 | Collector | Question | Views | Collection | PG versions |
 |---|---|---|---|---|
-| `os` (`OSCollector`, [os.go](../internal/collector/os.go)) | Is the host running out of CPU, memory or disk, independent of what PostgreSQL reports? | none — pgpulse-agent HTTP endpoint, or local /proc when the DSN host is this machine | 10s (high group); no-op when neither an agent URL nor a local DSN is configured | any (does not query PostgreSQL) |
-| `os_sql` (`OSSQLCollector`, [os_sql.go](../internal/collector/os_sql.go)) | Is the database host short on CPU, memory or disk throughput, when no agent is installed? | pg_read_file() on /proc/meminfo, /proc/uptime, /proc/loadavg, /proc/stat, /proc/diskstats | 60s (medium group); registered only when os_metrics_method is "sql" | 14+ (no version gate). Needs pg_read_server_files plus EXECUTE on pg_read_file(text); without them it reports nothing, warns once and re-probes every 10 minutes |
+| `os` (`OSCollector`, [os.go](../internal/collector/os.go)) | Is the host running out of CPU, memory or disk, independent of what PostgreSQL reports? | none — pgpulse-agent HTTP endpoint, or local /proc when the DSN host is this machine | 10s (high group); registered when os_metrics_method is "agent" (the default); no-op when neither an agent URL nor a local DSN is configured | any (does not query PostgreSQL) |
+| `os_sql` (`OSSQLCollector`, [os_sql.go](../internal/collector/os_sql.go)) | Is the database host short on CPU, memory or disk throughput, when no agent is installed? | pg_read_file() on /proc/meminfo, /proc/uptime, /proc/loadavg, /proc/stat, /proc/diskstats | 60s (medium group); registered only when os_metrics_method is explicitly "sql" | 14+ (no version gate). Needs pg_read_server_files plus EXECUTE on pg_read_file(text); without them it reports nothing, warns once and re-probes every 10 minutes |
 
 ## environment
 
