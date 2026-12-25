@@ -160,6 +160,11 @@ func TestValidateInstanceDSN_IgnoresProcessEnvironment(t *testing.T) {
 	if cfg.Password != "" || cfg.Host != "db1" {
 		t.Errorf("driver reads host=%q password=%q", cfg.Host, cfg.Password)
 	}
+	// The canonical form must survive being validated again (instance update).
+	again, err := validateInstanceDSN(got.DSN, false)
+	if err != nil || again.DSN != got.DSN {
+		t.Errorf("re-validating %q gave %q, %v", got.DSN, again.DSN, err)
+	}
 }
 
 func TestClassifyConnectError(t *testing.T) {
