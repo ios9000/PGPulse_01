@@ -22,6 +22,20 @@ Fix 11 of `docs/security/REVIEW-2026-11.md` (finding 6.1).
 
 ---
 
+## [M17 retention] — 2026-12-25 — the three remaining retention settings delete old rows
+
+### Fixed
+- `settings_snapshot.retention_days`, `rca.retention_days` and `playbooks.run_retention_days` were read from the config but nothing used them, so settings snapshots, RCA incidents and playbook runs were never deleted. Each now has a cleanup that runs once at startup and then every hour. A negative value keeps everything.
+- **Settings snapshots:** snapshots older than the setting are deleted, except the newest snapshot of each instance, which is always kept. The default is now 90 days (the setting had no default before).
+- **RCA incidents:** incidents created before the cutoff are deleted. The cleanup runs only while `rca.enabled` is true.
+- **Playbook runs:** a finished run is deleted by its completion time. A run that never finished is deleted once it has not been updated for the retention period; before, the unused cleanup would have kept abandoned runs forever. Step records go with their run. The cleanup runs only while `playbooks.enabled` is true.
+
+### Upgrade note
+- **The first start after the upgrade deletes settings snapshots, RCA incidents and playbook runs older than 90 days** unless the settings say otherwise. To keep older rows, raise the values before upgrading, or set them to `-1`.
+- A recommendation that was raised from an RCA incident keeps that incident's id after the incident is deleted, so its link to the incident stops resolving.
+
+---
+
 ## [M16 complete] — 2026-12-25 — Cut the anchor is closed
 
 All M16 items in `docs/roadmap.md` are done; the entries below this one describe them. Not verified in the repository and carried into M17: the demo provisioning fix on a fresh VM, and the agent OS metrics path against a live server. The starting plan for M17, approved on 2026-12-25, is in `docs/iterations/M17_00_12252026_starting-plan/M17_00_plan.md`. `docs/CODEBASE_DIGEST.md` is brought up to master `ff0c7ad`, and the M16 save point is `docs/save-points/SAVEPOINT_M16_20261225.md` (also `LATEST.md`).
