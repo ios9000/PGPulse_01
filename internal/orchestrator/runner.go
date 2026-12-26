@@ -9,6 +9,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/ios9000/PGPulse_01/internal/agent"
 	"github.com/ios9000/PGPulse_01/internal/cluster/etcd"
 	"github.com/ios9000/PGPulse_01/internal/cluster/patroni"
 	"github.com/ios9000/PGPulse_01/internal/collector"
@@ -109,7 +110,12 @@ func (r *instanceRunner) buildCollectors() {
 	switch r.resolveOSMethod() {
 	case config.OSMetricsMethodAgent:
 		// pgpulse-agent over HTTP, or local procfs when the DSN host is this machine.
-		osCollector := collector.NewOSCollector(id, r.cfg.DSN, r.cfg.AgentURL)
+		scraper, err := r.agentScraper()
+		if err != nil {
+			r.logger.Error("no OS metrics for this instance", "instance", id, "err", err)
+			break
+		}
+		osCollector := collector.NewOSCollector(id, r.cfg.DSN, scraper)
 		if osCollector.Source() == collector.OSSourceNone {
 			r.logger.Warn("no OS metrics for this instance: os_metrics_method is agent but agent_url is not set "+
 				"and the DSN host is not this machine; run pgpulse-agent on the database host and set agent_url, "+
@@ -151,6 +157,15 @@ func (r *instanceRunner) buildCollectors() {
 		[]collector.DBCollector{collector.NewDatabaseCollector()},
 		r.store, r.evaluator, r.logger,
 	)
+}
+
+// agentScraper builds the client for pgpulse-agent, or returns nil when the
+// instance has no agent.
+func (r *instanceRunner) agentScraper() (*agent.Scraper, error) {
+	if r.cfg.AgentURL == "" {
+		return nil, nil
+	}
+	return agent.NewScraper(r.cfg.AgentURL, r.cfg.AgentProfile, r.profiles)
 }
 
 // patroniProvider builds the Patroni client of the instance. A connection

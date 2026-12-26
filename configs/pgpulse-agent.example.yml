@@ -1,16 +1,42 @@
 # PGPulse Agent — Example Configuration
-# Copy to configs/pgpulse-agent.yml and edit as needed.
+# Copy to /etc/pgpulse/pgpulse-agent.yml and edit as needed.
+# The agent does not start without a config file.
 
 agent:
-  # HTTP listen address for the agent.
-  listen_addr: "0.0.0.0:9187"
+  # Address to listen on. The default is reachable from this host only.
+  listen_addr: "127.0.0.1:9187"
+
+  # To let a PGPulse server on another host read the agent, listen on the address
+  # of the private network and turn on TLS and client authentication. The agent
+  # refuses a network address without both. See docs/specs/hardened-clients.md.
+  #
+  # listen_addr: "10.20.0.11:9187"
+  # tls_cert: "/etc/pgpulse/tls/agent.crt"
+  # tls_key: "/etc/pgpulse/tls/agent.key"        # chmod 640 or stricter
+  #
+  # Client authentication by certificate: the caller needs a certificate from this
+  # CA that carries one of these DNS names.
+  # client_ca_file: "/etc/pgpulse/tls/ca.crt"
+  # allowed_clients: ["pgpulse"]
+  #
+  # Client authentication by token, for sites without their own CA for clients.
+  # One token on a line, at least 32 characters (openssl rand -hex 32). The file
+  # may hold two while one is being replaced. Set together with client_ca_file,
+  # a caller needs both. Adapter tokens (pgpa_...) are refused.
+  # token_file: "/etc/pgpulse/secrets/agent_token"
+  #
+  # Certificate, key and token files are read again when they change.
+  #
+  # Accept a network address without TLS or without client authentication. Whoever
+  # reaches the port can then read this host's metrics.
+  # allow_insecure_http: false
 
   # Patroni integration (optional).
   # patroni_url: "http://localhost:8008"
   # patroni_config: "/etc/patroni/patroni.yml"
   # patroni_ctl_path: "/usr/bin/patronictl"
 
-  # ETCD integration (optional).
+  # ETCD integration (optional), etcd 3.4 or newer.
   # etcd_endpoints:
   #   - "http://localhost:2379"
   # etcd_ctl_path: "/usr/local/bin/etcdctl"

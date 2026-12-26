@@ -258,7 +258,8 @@ type InstanceConfig struct {
 	Intervals   IntervalConfig `koanf:"intervals"`
 
 	// OS Agent (M6)
-	AgentURL string `koanf:"agent_url"` // optional: "http://host:9187"
+	AgentURL     string `koanf:"agent_url"`     // optional: "https://host:9187"
+	AgentProfile string `koanf:"agent_profile"` // optional: connection_profiles name; needs an https agent_url
 
 	// Patroni (M6)
 	PatroniURL     string `koanf:"patroni_url"`      // optional: "http://host:8008"

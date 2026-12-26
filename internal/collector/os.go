@@ -39,15 +39,15 @@ type OSCollector struct {
 }
 
 // NewOSCollector creates an OSCollector.
-// If agentURL is set, it scrapes the remote agent.
+// If scraper is not nil, it scrapes the remote agent.
 // If the instance DSN points to localhost, it reads local procfs.
 // Otherwise, no OS metrics are collected (graceful degradation).
-func NewOSCollector(instanceID, dsn, agentURL string) *OSCollector {
-	if agentURL != "" {
+func NewOSCollector(instanceID, dsn string, scraper *agent.Scraper) *OSCollector {
+	if scraper != nil {
 		return &OSCollector{
 			instanceID: instanceID,
 			source:     OSSourceAgent,
-			scraper:    agent.NewScraper(agentURL),
+			scraper:    scraper,
 		}
 	}
 	if isLocalHost(dsn) {

@@ -116,9 +116,16 @@ agent:
   so the changelog entry and the upgrade notes must say so.
 - `client_ca_file` with an empty `allowed_clients` is refused. The same CA usually signs the
   node certificates, and without the list each node could read the other's agent.
+- With `client_ca_file` and `token_file` both set, a caller needs both. Every route is
+  protected, `/health` included.
+- The certificate is checked on every request and not only when the connection is opened,
+  because PGPulse's connections stay open: an expired certificate or a removed CA ends those too.
 - `token_file` holds one token per line, at most two, so a token can be replaced without a gap.
-  White space and line endings are trimmed and blank lines ignored. The rules hold on every
-  re-read, not only at startup.
+  White space and line endings are trimmed and blank lines ignored. A token has at least 32
+  characters (`openssl rand -hex 32`). The rules hold on every re-read, not only at startup.
+- PGPulse's own `token_file`, in the connection profile, holds exactly one token. To replace a
+  token: add the new one to the agent's file, change PGPulse's file, then remove the old one
+  from the agent's file. No restart is needed.
 
 ## 6. Agent authentication and adapter tokens
 
@@ -147,8 +154,8 @@ one secret cannot serve both purposes. The agent is not a user or an adapter in 
 | # | Pull request | Status |
 |---|---|---|
 | 1 | Profiles and Patroni client: `ca_file`, `cert_file`, `key_file`, `server_name`, `patroni_profile` | merged (PR 39) |
-| 2 | etcd client on the v3 API: `username`, `password_file`, `etcd_profile` | built |
-| 3 | Agent TLS and authentication, in the agent and in the server's scraper: `token_file`, `agent_profile` | planned |
+| 2 | etcd client on the v3 API: `username`, `password_file`, `etcd_profile` | merged (PR 40) |
+| 3 | Agent TLS and authentication, in the agent and in the server's scraper: `token_file`, `agent_profile` | built |
 | 4 | Cluster kit: client-only certificate and etcd user for PGPulse, etcd 3.5.37, the agent on both database nodes, new negative tests. Opens port 9187 from the management node, so it needs the owner's explicit approval | planned |
 
 A key is accepted by the server only from the pull request that makes it work.

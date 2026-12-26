@@ -40,7 +40,7 @@ The items most likely to matter for an accreditation decision:
 | `pgpulse-server` with a config file | `:8080` when neither `server.listen` nor `server.port` is set: all interfaces with auth on, `127.0.0.1` with auth off | HTTP | `internal/config/load.go` (`validate`), `internal/config/security.go` (`ResolveListen`) |
 | `pgpulse-server` started with `--target` and no config file | `127.0.0.1:8989` (auth is off in this mode) | HTTP | `main.go`, `internal/config/security.go` (`ResolveListen`) |
 | `pgpulse-server --mode=desktop` (build tag `desktop`) | no TCP listener; the router is handed to the Wails webview | in-process | `main.go:622-633` |
-| `pgpulse-agent` | `0.0.0.0:9187` | HTTP | `cmd/pgpulse-agent/main.go:39-42`, `internal/agent/server.go:50-60` |
+| `pgpulse-agent` | `127.0.0.1:9187` | HTTPS when `agent.tls_cert` is set, else HTTP. A network address without TLS and client authentication is refused, unless `agent.allow_insecure_http` is set | `internal/agent/config.go` (`Validate`), `internal/agent/server.go` |
 
 The shipped container image exposes 8080 (`deploy/docker/Dockerfile:20`); compose publishes 8080 and also publishes
 the storage PostgreSQL on host port 5432 (`deploy/docker/docker-compose.yml:9`, `:19-20`).
@@ -48,7 +48,10 @@ the storage PostgreSQL on host port 5432 (`deploy/docker/docker-compose.yml:9`, 
 Agent routes: `/health`, `/metrics/os`, `/metrics/cluster` (`internal/agent/server.go:42-46`). They return hostname,
 OS release, uptime, load, memory, CPU, mount points, disk statistics (`internal/agent/osmetrics.go:12-61`) and,
 if configured, Patroni/etcd cluster membership (`internal/cluster/patroni/provider.go:25-46`).
-**The agent has no authentication and no TLS** (`internal/agent/server.go:42-60`).
+Every agent route requires the configured authentication: a client certificate from `agent.client_ca_file` that carries
+a DNS name in `agent.allowed_clients`, a bearer token from `agent.token_file`, or both (`internal/agent/guard.go`). It is
+checked on every request, so an expired certificate or a removed CA also ends connections that are already open. On a
+loopback address both are optional.
 
 ### 1.2 Outbound connections made by `pgpulse-server`
 
@@ -56,7 +59,7 @@ if configured, Patroni/etcd cluster membership (`internal/cluster/patroni/provid
 |---|---|---|---|
 | Each monitored PostgreSQL (`instances[].dsn`) | always; one pool per instance (`application_name=pgpulse_collector`, `max_conns` default 5), per-database pools of 2, a pg_stat_statements pool of 2, plus, for the API (`application_name=pgpulse_api`), a read pool of at most 3 with `statement_timeout=5s` and at most 2 dedicated connections for playbook steps, EXPLAIN, plan capture and per-database reads | `internal/orchestrator/runner.go:36-46`, `internal/orchestrator/apiconn.go`, `internal/orchestrator/db_runner.go:247`, `main.go:765-820`, `internal/config/load.go:203-204` | Whatever the DSN specifies. pgx's default `sslmode=prefer` does not verify certificates. `--target-host` hard-codes `sslmode=disable` (`main.go:715`). |
 | PGPulse storage PostgreSQL (`storage.dsn`) | when configured | `internal/storage/pool.go:19-28` | Per DSN. |
-| `pgpulse-agent` (`instances[].agent_url`) | when `agent_url` is set | `internal/agent/scraper.go:22-70`, `internal/collector/os.go:44`, `internal/api/os.go:30`, `:66` | Plain HTTP GET, no auth header, 10 s timeout. |
+| `pgpulse-agent` (`instances[].agent_url`) | when `agent_url` is set | `internal/agent/scraper.go:22-70`, `internal/collector/os.go:44`, `internal/api/os.go:30`, `:66` | With `agent_profile`: TLS 1.2 or later, the profile's CA, PGPulse's client certificate or a bearer token, no redirects. Without a profile the address decides (`http://` to another host logs a warning at startup). 10 s timeout. |
 | Patroni REST (`patroni_url`) | when configured | `internal/cluster/patroni/rest.go`, `internal/connprofile/` | With `patroni_profile`: TLS 1.2 or later, the profile's CA only, PGPulse's client certificate, no redirects; an unusable profile means no connection, never a plain one. Without a profile the address decides (`http://` to another host logs a warning at startup). PGPulse sends no password and supports none: Patroni needs it only for changes. |
 | etcd v3 JSON gateway, `/health` and `/metrics` (`etcd_endpoints`) | when configured | `internal/cluster/etcd/http.go`, `internal/connprofile/` | With `etcd_profile`: as for Patroni, plus an optional user and password. The password is read from a file, needs `ca_file`, and is sent to etcd's sign-in call only. PGPulse calls member list and status and reads no key; its etcd user needs no role. |
 | SMTP (`alerting.email`) | when alerting with the `email` channel is enabled | `internal/alert/notifier/email.go:60-100` | Opportunistic STARTTLS — skipped if the server does not offer it (`:74`); `tls_skip_verify` option (`:77`); PLAIN auth (`:86`). |
@@ -84,10 +87,10 @@ links to postgresql.org and similar sites, which are rendered as links only and 
   (TLS 1.2 or newer, HSTS). Without them the server refuses a non-loopback address unless
   `server.allow_insecure_http` or `--insecure-http` is set. Request bodies are limited to 1 MiB, the CSV import to
   8 MiB and 1000 rows, and `ReadHeaderTimeout`, `IdleTimeout` and `MaxHeaderBytes` are set explicitly. The agent
-  listener is unchanged.)*
+  listener got the same in December 2026, together with client authentication; see 1.1.)*
 - **The server has no HTTPS listener.** It calls `httpServer.ListenAndServe()` (`main.go:644`); there is no
   `ListenAndServeTLS`, certificate setting or `tls.Config` for the listener. TLS must be terminated by a reverse proxy.
-- **The agent has no HTTPS listener** (`internal/agent/server.go:60`).
+- *(Addressed, see above.)* **The agent has no HTTPS listener** (`internal/agent/server.go:60`).
 - Database connections use TLS only as the DSN requests it (section 1.2).
 - The only `tls.Config` in the server is the SMTP client (`internal/alert/notifier/email.go:75`).
 - CORS is off by default; when enabled it allows one configured origin with credentials
@@ -486,8 +489,8 @@ resolves to `sql` (`WarnOSMetricsSQL` in `internal/config/config.go`, called fro
 |---|---|---|---|
 | Mechanism | `SELECT pg_read_file($1)` for 5 `/proc` files every 60 s through the monitored PostgreSQL connection (`internal/collector/os_sql.go:79-117`; registered at `internal/orchestrator/runner.go:109-112`) | HTTP GET to `pgpulse-agent` on the DB host, which reads procfs/sysfs as its own OS user (`internal/agent/scraper.go:22-70`; `internal/agent/osmetrics_linux.go`) | No OS collector registered |
 | Extra grants on the monitored PostgreSQL | `pg_read_server_files` **+** `EXECUTE ON pg_read_file(text)` | none beyond `pg_monitor` | none beyond `pg_monitor` |
-| What a compromise of the monitoring credential gives | **Read access to every file the `postgres` OS user can read**, at any path, through any client — not just `/proc`. **[tested]** With these grants the monitoring role read `/etc/postgresql/16/main/pg_hba.conf` and the server TLS key `/etc/ssl/private/ssl-cert-snakeoil.key`; reads of `/etc/shadow` failed only on OS file permissions. This includes the data directory (table files of every database, bypassing SQL-level privileges), configuration and key material. | Same as `pg_monitor`. Separately, anyone who can reach port 9187 can read the host's OS metrics, mount points and cluster membership without authentication (section 1.1). | Same as `pg_monitor`. |
-| New network exposure | none | listener on DB hosts (`0.0.0.0:9187`, plain HTTP); outbound HTTP from server to agent | none |
+| What a compromise of the monitoring credential gives | **Read access to every file the `postgres` OS user can read**, at any path, through any client — not just `/proc`. **[tested]** With these grants the monitoring role read `/etc/postgresql/16/main/pg_hba.conf` and the server TLS key `/etc/ssl/private/ssl-cert-snakeoil.key`; reads of `/etc/shadow` failed only on OS file permissions. This includes the data directory (table files of every database, bypassing SQL-level privileges), configuration and key material. | Same as `pg_monitor`. Separately, whoever holds an accepted client certificate or token can read the host's OS metrics, mount points and cluster membership from the agent (section 1.1). | Same as `pg_monitor`. |
+| New network exposure | none | listener on DB hosts (port 9187, HTTPS with client authentication when it is reachable from the network); outbound HTTPS from server to agent | none |
 | New process on DB host | none | `pgpulse-agent` (systemd unit runs as `User=pgpulse`, no hardening directives: `deploy/systemd/pgpulse-agent.service:9-16`); may exec `patronictl`/`etcdctl` with fixed arguments | none |
 | Metrics lost | — | — | CPU, memory, load, disk I/O, uptime |
 
@@ -589,7 +592,7 @@ document.
    session terminate and EXPLAIN ANALYZE (`internal/config/config.go:95`; `internal/auth/middleware.go:33-46`;
    `server.go:377-525`). Live mode cannot enable auth (`internal/config/load.go:273-275`).
 2. *(Server addressed by security fix 12, December 2026: optional TLS, and plain HTTP refused on a non-loopback
-   address without an explicit opt-in. See 1.4. The agent listener still has no TLS.)* **No TLS on the server or agent listeners** (`main.go:644`; `internal/agent/server.go:60`).
+   address without an explicit opt-in. See 1.4. The agent listener has the same rule since December 2026.)* **No TLS on the server or agent listeners** (`main.go:644`; `internal/agent/server.go:60`).
 3. *(Addressed in M16, December 2026: the default is now `agent`; `sql` must be set explicitly. See section 7.)* **Default `os_metrics_method: sql` needs file-read grants equivalent to reading the PostgreSQL data directory and
    key material** (section 7). The default is unchanged pending an owner decision; a startup warning is logged.
 4. **`app_admin` can get arbitrary single-statement SQL executed on monitored servers** through playbooks; unknown
@@ -599,7 +602,7 @@ document.
 6. **Playbook read-only guard is ineffective** (section 6.3, tested).
 7. **No connection-level read-only mode; no check that the monitoring role is not a superuser** (sections 2.3, 6.4).
 8. **`roles_admin` can reset any `super_admin`'s password** (`internal/api/auth.go:338-378`).
-9. **Unauthenticated `pgpulse-agent`** (`internal/agent/server.go:42-60`).
+9. *(Addressed, December 2026: client certificate or token required on a network address. See 1.1.)* **Unauthenticated `pgpulse-agent`** (`internal/agent/server.go:42-60`).
 10. **Plaintext DSNs (with passwords) in the `instances` table** (`internal/storage/migrations/006_instances.sql:4`).
 11. **Session audit table never written; no audit for EXPLAIN, instance CRUD or user management; access log omits
     client IP and user** (section 9).

@@ -1,3 +1,34 @@
+## [M17 hardened clients 3] — 2026-12-26 — pgpulse-agent needs TLS and client authentication
+
+Third of four parts of `docs/specs/hardened-clients.md`.
+
+### Changed (breaking for every existing agent)
+**An agent that runs today with the example configuration does not start after the upgrade.** It listened on `0.0.0.0:9187` over plain HTTP and answered anyone who could reach it.
+
+- The agent refuses to listen on a network address without TLS and client authentication.
+- Without `listen_addr` it listens on `127.0.0.1:9187` instead of `0.0.0.0:9187`.
+- A missing or invalid config file stops the agent. Before, it logged a warning and ran with defaults.
+
+### Upgrade notes for existing agents
+Do this before you replace the agent binary. Until an agent runs again, its instance has no OS metrics; everything else is still collected.
+
+1. Create a certificate for each agent that carries the address or name in `agent_url`, and a client certificate for PGPulse with the DNS name `pgpulse`, both from your own CA. Without a CA for clients, use a token instead: `openssl rand -hex 32`.
+2. In the agent's file set `listen_addr` to the address on the private network, `tls_cert` and `tls_key`, and either `client_ca_file` with `allowed_clients: ["pgpulse"]` or `token_file`. `configs/pgpulse-agent.example.yml` shows all keys.
+3. In the PGPulse server's file add a profile under `connection_profiles`, change `agent_url` to `https://` and set `agent_profile`.
+4. Make key and token files inaccessible to other users (`chmod 640` or stricter) and readable for the service user.
+5. Upgrade and restart the agent and the server. If the agent refuses PGPulse, the agent's log gives the reason.
+
+To postpone this on a trusted network, set `allow_insecure_http: true` in the agent's file. The agent then runs as before and logs a warning at every start. An agent on the same host as PGPulse can keep plain HTTP on `127.0.0.1` without any of this.
+
+### Added
+- Agent settings `tls_cert`, `tls_key`, `client_ca_file`, `allowed_clients`, `token_file` and `allow_insecure_http`. With a client CA and a token file, a caller needs both. The agent does not start with `client_ca_file` and an empty `allowed_clients`, because the CA usually signs the certificates of other hosts too.
+- `agent_profile` on an instance, and `token_file` in a connection profile, for the agent only.
+- Certificate, key and token files are read again when they change. The agent accepts two tokens while one is being replaced.
+- Adapter tokens (`pgpa_...`) are refused as agent tokens on both sides, at startup and when a file is read again.
+- Refused requests are in the agent's log with the caller's address and the reason.
+
+---
+
 ## [M17 hardened clients 2] — 2026-12-26 — the etcd client uses the v3 API
 
 Second of four parts of `docs/specs/hardened-clients.md`. PGPulse can now read an etcd that requires a client certificate and a login and has the v2 API switched off.

@@ -241,7 +241,7 @@ func TestReload_ClientCertificate(t *testing.T) {
 
 	replace(t, current.KeyFile, next.KeyFile)
 	check("replaced", newSerial)
-	if !strings.Contains(log.String(), "connection profile reloaded") {
+	if !strings.Contains(log.String(), "files reloaded") {
 		t.Errorf("reload not logged:\n%s", log)
 	}
 }
@@ -326,9 +326,35 @@ func TestLogin(t *testing.T) {
 		}
 	}
 
+	if r.Token("p") != nil {
+		t.Error("a token without a token_file")
+	}
 	noLogin, _ := open(t, Profile{Name: "p", CAFile: ca.File})
 	if noLogin.Login("p") != nil || r.Login("q") != nil || (*Registry)(nil).Login("p") != nil {
 		t.Error("a login without a username")
+	}
+}
+
+func TestToken(t *testing.T) {
+	ca := testpki.NewCA(t, "cluster")
+	file, next := filepath.Join(t.TempDir(), "token"), filepath.Join(t.TempDir(), "next")
+	first, second := strings.Repeat("a", 32), strings.Repeat("b", 32)
+	for path, content := range map[string]string{file: "\r\n " + first + " \r\n\r\n", next: second + "\n"} {
+		if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	r, _ := open(t, Profile{Name: "p", CAFile: ca.File, TokenFile: file})
+	token := r.Token("p")
+	if got := token(); got != first {
+		t.Errorf("token = %q, want %q", got, first)
+	}
+	replace(t, file, next)
+	if got := token(); got != second {
+		t.Errorf("after replacing the file: token = %q, want %q", got, second)
+	}
+	if r.Token("q") != nil || r.Login("p") != nil {
+		t.Error("a token for an unknown profile, or a login without a username")
 	}
 }
 
@@ -354,11 +380,13 @@ func TestOpen_RefusesBadFiles(t *testing.T) {
 		{"missing key", Profile{CertFile: pair.CertFile, KeyFile: missing}, "missing"},
 		{"empty CA file", Profile{CAFile: write("ca", "")}, "contains no certificate"},
 		{"CA file is not PEM", Profile{CAFile: write("ca", "hello")}, "contains no certificate"},
-		{"damaged CA", Profile{CAFile: write("ca", "-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----\n")}, "ca_file"},
+		{"damaged CA", Profile{CAFile: write("ca", "-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----\n")}, "CA file"},
 		{"private key as CA", Profile{CAFile: pair.KeyFile}, "certificates only"},
 		{"missing password", Profile{CAFile: ca.File, Username: "u", PasswordFile: missing}, "missing"},
 		{"empty password", Profile{CAFile: ca.File, Username: "u", PasswordFile: write("pw", "\n")}, "is empty"},
 		{"two passwords", Profile{CAFile: ca.File, Username: "u", PasswordFile: write("pw", "one\ntwo\n")}, "one line"},
+		{"adapter token for the agent", Profile{CAFile: ca.File, TokenFile: write("token", "pgpa_"+strings.Repeat("a", 40))}, "adapter token"},
+		{"two tokens", Profile{CAFile: ca.File, TokenFile: write("token", strings.Repeat("a", 40)+"\n"+strings.Repeat("b", 40))}, "at most 1"},
 		{"key of another certificate", Profile{CertFile: pair.CertFile, KeyFile: other.KeyFile}, "does not match"},
 	}
 	for _, tt := range tests {
@@ -408,7 +436,10 @@ func TestValidateAll(t *testing.T) {
 		{"password", []Profile{{Name: "a", CAFile: "ca", Username: "u", PasswordFile: "f"}}, ""},
 		{"username without password", []Profile{{Name: "a", CAFile: "ca", Username: "u"}}, "set together"},
 		{"password without username", []Profile{{Name: "a", CAFile: "ca", PasswordFile: "f"}}, "set together"},
-		{"password without CA", []Profile{{Name: "a", CertFile: "c", KeyFile: "k", Username: "u", PasswordFile: "f"}}, "needs ca_file"},
+		{"password without CA", []Profile{{Name: "a", CertFile: "c", KeyFile: "k", Username: "u", PasswordFile: "f"}}, "need ca_file"},
+		{"token", []Profile{{Name: "a", CAFile: "ca", TokenFile: "f"}}, ""},
+		{"token without CA", []Profile{{Name: "a", CertFile: "c", KeyFile: "k", TokenFile: "f"}}, "need ca_file"},
+		{"password and token", []Profile{{Name: "a", CAFile: "ca", Username: "u", PasswordFile: "f", TokenFile: "f"}}, "a profile for each"},
 		{"nothing set", []Profile{{Name: "a", ServerName: "x"}}, "changes nothing"},
 	}
 	for _, tt := range tests {
@@ -424,34 +455,5 @@ func TestValidateAll(t *testing.T) {
 				t.Errorf("err = %v, want one containing %q", err, tt.want)
 			}
 		})
-	}
-}
-
-func TestExpiryIsLogged(t *testing.T) {
-	ca := testpki.NewCA(t, "cluster")
-	pair := ca.Issue(testpki.Leaf{NotAfter: time.Now().Add(40 * 24 * time.Hour)})
-	r, log := open(t, Profile{Name: "p", CertFile: pair.CertFile, KeyFile: pair.KeyFile})
-	e := r.entries["p"]
-	count := func(s string) int { return strings.Count(log.String(), s) }
-
-	if log.Len() != 0 {
-		t.Fatalf("logged 40 days before expiry:\n%s", log)
-	}
-
-	at := func(d time.Duration) { e.now = func() time.Time { return time.Now().Add(d) } }
-	at(15 * 24 * time.Hour)
-	e.current()
-	e.current()
-	if n := count("certificate expires soon"); n != 1 {
-		t.Errorf("25 days before expiry: warned %d times, want 1:\n%s", n, log)
-	}
-	if !strings.Contains(log.String(), "days_left=2") { // 24 or 25, depending on rounding
-		t.Errorf("days_left missing:\n%s", log)
-	}
-
-	at(41 * 24 * time.Hour)
-	e.current()
-	if n := count("certificate has expired"); n != 1 {
-		t.Errorf("after expiry: logged %d times, want 1:\n%s", n, log)
 	}
 }

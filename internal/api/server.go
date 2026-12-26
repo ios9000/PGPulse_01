@@ -16,6 +16,7 @@ import (
 	"github.com/ios9000/PGPulse_01/internal/auth"
 	"github.com/ios9000/PGPulse_01/internal/collector"
 	"github.com/ios9000/PGPulse_01/internal/config"
+	"github.com/ios9000/PGPulse_01/internal/connprofile"
 	"github.com/ios9000/PGPulse_01/internal/forecast"
 	"github.com/ios9000/PGPulse_01/internal/ml"
 	"github.com/ios9000/PGPulse_01/internal/playbook"
@@ -39,6 +40,7 @@ type Pinger interface {
 type APIServer struct {
 	store             collector.MetricStore
 	instances         []config.InstanceConfig
+	profiles          *connprofile.Registry // for the agents of the instances; nil without connection profiles
 	serverCfg         config.ServerConfig
 	authCfg           config.AuthConfig
 	jwtService        *auth.JWTService         // nil when auth disabled
@@ -136,6 +138,12 @@ func New(cfg config.Config, store collector.MetricStore, pool Pinger,
 		memoryRetention:   memoryRetention,
 		authMode:          authMode,
 	}
+}
+
+// SetConnectionProfiles sets the opened connection profiles that instances
+// refer to by name.
+func (s *APIServer) SetConnectionProfiles(profiles *connprofile.Registry) {
+	s.profiles = profiles
 }
 
 // SetConnProvider sets the connection provider for live-query endpoints

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"net"
 	"net/http"
 	"time"
 
@@ -15,8 +16,7 @@ import (
 
 // ServerConfig holds configuration for the agent HTTP server.
 type ServerConfig struct {
-	ListenAddr      string
-	MountPoints     []string
+	Config
 	PatroniProvider patroni.PatroniProvider // may be nil
 	ETCDProvider    etcd.ETCDProvider       // may be nil
 }
@@ -24,22 +24,34 @@ type ServerConfig struct {
 // Server is the agent HTTP server that exposes OS and cluster metrics.
 type Server struct {
 	cfg    ServerConfig
+	guard  *guard
 	router *chi.Mux
 	logger *slog.Logger
 }
 
 // NewServer creates a new agent HTTP server with the given config and logger.
-func NewServer(cfg ServerConfig, logger *slog.Logger) *Server {
+// It fails when the config does not protect the agent well enough or one of
+// its certificate, key or token files cannot be used.
+func NewServer(cfg ServerConfig, logger *slog.Logger) (*Server, error) {
+	if err := cfg.Validate(); err != nil {
+		return nil, err
+	}
+	g, err := newGuard(cfg.Config, logger)
+	if err != nil {
+		return nil, err
+	}
 	s := &Server{
 		cfg:    cfg,
+		guard:  g,
 		router: chi.NewRouter(),
 		logger: logger,
 	}
 	s.routes()
-	return s
+	return s, nil
 }
 
 func (s *Server) routes() {
+	s.router.Use(s.guard.middleware)
 	s.router.Get("/health", s.handleHealth)
 	s.router.Get("/metrics/os", s.handleMetricsOS)
 	s.router.Get("/metrics/cluster", s.handleMetricsCluster)
@@ -47,17 +59,40 @@ func (s *Server) routes() {
 
 // Run starts the HTTP server and blocks until ctx is cancelled.
 func (s *Server) Run(ctx context.Context) error {
+	ln, err := net.Listen("tcp", s.cfg.ListenAddr)
+	if err != nil {
+		return err
+	}
+	return s.serve(ctx, ln)
+}
+
+func (s *Server) serve(ctx context.Context, ln net.Listener) error {
 	srv := &http.Server{
-		Addr:         s.cfg.ListenAddr,
-		Handler:      s.router,
-		ReadTimeout:  10 * time.Second,
-		WriteTimeout: 15 * time.Second,
+		Handler:           s.router,
+		TLSConfig:         s.guard.tlsConfig(),
+		ReadHeaderTimeout: 5 * time.Second,
+		ReadTimeout:       10 * time.Second,
+		WriteTimeout:      15 * time.Second,
+		IdleTimeout:       120 * time.Second,
+		MaxHeaderBytes:    16 << 10,
+		// Refused TLS handshakes end up here.
+		ErrorLog: slog.NewLogLogger(s.logger.Handler(), slog.LevelWarn),
+	}
+
+	s.logger.Info("agent HTTP server starting", "addr", ln.Addr().String(), "tls", srv.TLSConfig != nil,
+		"client_certificate", s.cfg.ClientCAFile != "", "token", s.cfg.TokenFile != "")
+	if s.cfg.AllowInsecureHTTP && (srv.TLSConfig == nil || !s.cfg.authenticates()) {
+		s.logger.Warn("agent.allow_insecure_http is set: whoever can reach this address can read the metrics, "+
+			"or read them on the way", "addr", ln.Addr().String())
 	}
 
 	errCh := make(chan error, 1)
 	go func() {
-		s.logger.Info("agent HTTP server starting", "addr", s.cfg.ListenAddr)
-		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+		serve := srv.Serve
+		if srv.TLSConfig != nil {
+			serve = func(ln net.Listener) error { return srv.ServeTLS(ln, "", "") }
+		}
+		if err := serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			errCh <- err
 		}
 		close(errCh)

@@ -30,11 +30,14 @@ func validateConnections(cfg *Config) error {
 }
 
 func validateInstanceConnections(inst InstanceConfig, profiles map[string]connprofile.Profile) error {
-	var patroniURLs []string
-	if inst.PatroniURL != "" {
-		patroniURLs = []string{inst.PatroniURL}
+	if err := validateEndpoints("agent_url", single(inst.AgentURL), "agent_profile", inst.AgentProfile, profiles); err != nil {
+		return err
 	}
-	if err := validateEndpoints("patroni_url", patroniURLs, "patroni_profile", inst.PatroniProfile, profiles); err != nil {
+	if profiles[inst.AgentProfile].Username != "" {
+		return fmt.Errorf("agent_profile %q has a username, which only etcd uses; use a profile without it", inst.AgentProfile)
+	}
+
+	if err := validateEndpoints("patroni_url", single(inst.PatroniURL), "patroni_profile", inst.PatroniProfile, profiles); err != nil {
 		return err
 	}
 	if inst.PatroniProfile != "" {
@@ -46,6 +49,9 @@ func validateInstanceConnections(inst InstanceConfig, profiles map[string]connpr
 			return fmt.Errorf("patroni_profile %q has a username, which only etcd uses: PGPulse only reads from Patroni "+
 				"and needs no password; use a profile without it", inst.PatroniProfile)
 		}
+		if profiles[inst.PatroniProfile].TokenFile != "" {
+			return fmt.Errorf("patroni_profile %q has a token_file, which only the agent uses; use a profile without it", inst.PatroniProfile)
+		}
 	}
 
 	if err := validateEndpoints("etcd_endpoints", inst.ETCDEndpoints, "etcd_profile", inst.ETCDProfile, profiles); err != nil {
@@ -55,7 +61,18 @@ func validateInstanceConnections(inst InstanceConfig, profiles map[string]connpr
 		return errors.New("etcd_profile cannot be combined with etcd_ctl_path: " +
 			"falling back to etcdctl would hide a failed TLS connection")
 	}
+	if profiles[inst.ETCDProfile].TokenFile != "" {
+		return fmt.Errorf("etcd_profile %q has a token_file, which only the agent uses; use a profile without it", inst.ETCDProfile)
+	}
 	return nil
+}
+
+// single returns the address as a list, empty when it is not set.
+func single(url string) []string {
+	if url == "" {
+		return nil
+	}
+	return []string{url}
 }
 
 // validateEndpoints checks the addresses of one setting and the profile they
@@ -95,6 +112,9 @@ func WarnPlainHTTPEndpoints(logger *slog.Logger, cfg Config) bool {
 		if inst.Enabled != nil && !*inst.Enabled {
 			continue
 		}
+		if isRemotePlainHTTP(inst.AgentURL) {
+			found = append(found, inst.ID+": agent_url")
+		}
 		if isRemotePlainHTTP(inst.PatroniURL) {
 			found = append(found, inst.ID+": patroni_url")
 		}
@@ -112,5 +132,5 @@ func WarnPlainHTTPEndpoints(logger *slog.Logger, cfg Config) bool {
 
 func isRemotePlainHTTP(rawURL string) bool {
 	u, err := url.Parse(rawURL)
-	return err == nil && u.Scheme == "http" && u.Host != "" && !isLoopbackHost(u.Hostname())
+	return err == nil && u.Scheme == "http" && u.Host != "" && !IsLoopbackHost(u.Hostname())
 }

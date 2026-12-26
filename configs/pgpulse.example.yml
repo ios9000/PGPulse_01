@@ -83,7 +83,7 @@ alerting:
     send_timeout_seconds: 10      # per-message send timeout
 
 # OS metrics collection method (per-instance overridable with os_metrics_method).
-# "agent"    — default. Polls pgpulse-agent on the database host (set agent_url on the instance).
+# "agent"    — default. Polls pgpulse-agent on the database host (set agent_url and agent_profile on the instance).
 #              The monitoring role needs only pg_monitor. Without agent_url an instance has no
 #              OS metrics, unless its DSN host is the machine PGPulse runs on (local /proc is read).
 # "sql"      — explicit opt-in fallback: pg_read_file('/proc/*') through the monitored server.
@@ -110,6 +110,9 @@ os_metrics:
 #     key_file: "/etc/pgpulse/tls/client.key"
 #     username: "pgpulse"                       # etcd only; the user needs no role
 #     password_file: "/etc/pgpulse/secrets/etcd_password"   # one line, not accessible to other users
+#   - name: "demo-agent"                        # for agents that ask for a token instead of a certificate
+#     ca_file: "/etc/pgpulse/tls/ca.crt"
+#     token_file: "/etc/pgpulse/secrets/agent_token"        # agent only; one token
 
 # PostgreSQL instances to monitor.
 # Each instance requires a user with the pg_monitor role (never superuser).
@@ -118,7 +121,10 @@ instances:
   - id: "prod-primary"
     dsn: "postgres://pgpulse_monitor:${MONITOR_PASSWORD}@db-primary.example.com:5432/postgres?sslmode=require"
     enabled: true
-    agent_url: "http://db-primary.example.com:9187"   # pgpulse-agent on the database host (OS metrics)
+    # pgpulse-agent on the database host (OS metrics). An agent on a network address needs TLS and
+    # client authentication, so this needs an https:// address and a profile.
+    # agent_url: "https://db-primary.example.com:9187"
+    # agent_profile: "demo"
     # Patroni REST API (optional). PGPulse only reads and needs no Patroni password.
     # patroni_url: "https://db-primary.example.com:8008"
     # patroni_profile: "demo"   # requires an https:// address

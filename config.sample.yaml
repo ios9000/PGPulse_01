@@ -54,14 +54,15 @@ instances:
     dsn: "postgres://pgpulse_monitor:CHANGE_ME@localhost:5432/postgres?sslmode=disable"
     # enabled: true
     # max_conns: 5
-    # agent_url: "http://localhost:9187"   # pgpulse-agent on the database host
-    # patroni_url: "https://db.example.com:8008"
-    # patroni_profile: demo   # entry in connection_profiles (private CA, client certificate);
+    # agent_url: "https://db.example.com:9187"   # pgpulse-agent on the database host
+    # agent_profile: demo     # entry in connection_profiles (private CA, client certificate or token);
     #                         # see configs/pgpulse.example.yml
+    # patroni_url: "https://db.example.com:8008"
+    # patroni_profile: demo
     # os_metrics_method: agent   # agent, sql, disabled
     #   How OS metrics (CPU, memory, load, disk I/O) are collected for this instance.
     #   Overrides the global os_metrics.method; if neither is set the default is "agent".
-    #   agent    — default. Polls the separate pgpulse-agent over HTTP (agent_url, port 9187).
+    #   agent    — default. Polls the separate pgpulse-agent (agent_url, port 9187).
     #              The monitoring role needs only pg_monitor; the agent reads procfs as
     #              its own OS user, outside PostgreSQL. Without agent_url there are no OS
     #              metrics, unless the DSN host is the machine PGPulse runs on (Linux),

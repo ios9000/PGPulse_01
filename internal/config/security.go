@@ -108,7 +108,7 @@ func ResolveListen(listen string, authEnabled, allowRemoteNoAuth bool) (addr str
 	if host == "" {
 		return net.JoinHostPort("127.0.0.1", port), true, nil
 	}
-	if isLoopbackHost(host) {
+	if IsLoopbackHost(host) {
 		return listen, false, nil
 	}
 	return "", false, fmt.Errorf(
@@ -116,7 +116,8 @@ func ResolveListen(listen string, authEnabled, allowRemoteNoAuth bool) (addr str
 			"enable auth, listen on 127.0.0.1 or ::1, or pass --allow-remote-no-auth to accept the risk", listen)
 }
 
-func isLoopbackHost(host string) bool {
+// IsLoopbackHost reports whether host is localhost or a loopback IP address.
+func IsLoopbackHost(host string) bool {
 	if strings.EqualFold(host, "localhost") {
 		return true
 	}
@@ -137,7 +138,7 @@ func CheckTransport(listen string, tlsEnabled, allowInsecureHTTP bool) error {
 	if err != nil {
 		return fmt.Errorf("server.listen %q is not a valid host:port address: %w", listen, err)
 	}
-	if host != "" && isLoopbackHost(host) {
+	if host != "" && IsLoopbackHost(host) {
 		return nil
 	}
 	return fmt.Errorf(
