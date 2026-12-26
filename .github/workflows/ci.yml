@@ -27,6 +27,25 @@ jobs:
         with:
           go-version-file: go.mod
 
+      # The agent for PGPULSE_AGENT_BIN of deploy/demo/cluster/deploy.sh, for
+      # operators without Go. Same flags as add_agent() there. It is built before
+      # the frontend, which changes a tracked file: on a clean checkout anyone can
+      # build the same commit and get the same checksum. Not for pull requests,
+      # because their code is not reviewed yet.
+      - name: Build agent for download (linux/amd64)
+        if: github.event_name != 'pull_request'
+        env:
+          CGO_ENABLED: "0"
+          GOOS: linux
+          GOARCH: amd64
+        run: |
+          version="$(git describe --always --dirty --abbrev=12)"
+          mkdir -p "$RUNNER_TEMP/agent"
+          go build -trimpath -ldflags "-s -w -X main.Version=$version" -o "$RUNNER_TEMP/agent/pgpulse-agent" ./cmd/pgpulse-agent
+          sum="$(sha256sum <"$RUNNER_TEMP/agent/pgpulse-agent" | cut -d' ' -f1)"
+          printf '### pgpulse-agent for linux/amd64\n\n| | |\n|---|---|\n| Commit | `%s` |\n| SHA-256 | `%s` |\n' \
+            "$GITHUB_SHA" "$sum" | tee -a "$GITHUB_STEP_SUMMARY"
+
       - name: Setup Node
         uses: actions/setup-node@v4
         with:
@@ -54,23 +73,6 @@ jobs:
         run: |
           go build ./cmd/pgpulse-server/
           go build ./cmd/pgpulse-agent/
-
-      # The agent for PGPULSE_AGENT_BIN of deploy/demo/cluster/deploy.sh, for
-      # operators without Go. Same flags as add_agent() there. Not for pull
-      # requests: their code is not reviewed yet.
-      - name: Build agent for download (linux/amd64)
-        if: github.event_name != 'pull_request'
-        env:
-          CGO_ENABLED: "0"
-          GOOS: linux
-          GOARCH: amd64
-        run: |
-          version="$(git describe --always --dirty)"
-          mkdir -p "$RUNNER_TEMP/agent"
-          go build -trimpath -ldflags "-s -w -X main.Version=$version" -o "$RUNNER_TEMP/agent/pgpulse-agent" ./cmd/pgpulse-agent
-          sum="$(sha256sum <"$RUNNER_TEMP/agent/pgpulse-agent" | cut -d' ' -f1)"
-          printf '### pgpulse-agent for linux/amd64\n\n| | |\n|---|---|\n| Commit | `%s` |\n| SHA-256 | `%s` |\n' \
-            "$GITHUB_SHA" "$sum" | tee -a "$GITHUB_STEP_SUMMARY"
 
       - name: Upload agent
         if: github.event_name != 'pull_request'

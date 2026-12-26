@@ -76,7 +76,7 @@ commit, copy it over and name it in the deploy:
 
 ```bash
 # on the build machine
-CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags "-s -w -X main.Version=$(git describe --always --dirty)" -o pgpulse-agent ./cmd/pgpulse-agent
+CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags "-s -w -X main.Version=$(git describe --always --dirty --abbrev=12)" -o pgpulse-agent ./cmd/pgpulse-agent
 sha256sum pgpulse-agent
 
 # on the workstation
@@ -88,8 +88,10 @@ deploy/demo/cluster/deploy.sh all --approve <code>
 CI builds the same binary for every commit on `master`. Open the latest successful
 [CI run](https://github.com/ios9000/PGPulse_01/actions/workflows/ci.yml?query=branch%3Amaster+is%3Asuccess),
 download `pgpulse-agent-linux-amd64` under "Artifacts" and unpack it. The checksum
-is in the summary of the run. The download needs a GitHub login and expires, after
-90 days by default; each push to `master` and the weekly run create a new one.
+is in the summary of the run. To check the download independently, build the same
+commit from a clean checkout with the command above: the checksum is normally the
+same. The download needs a GitHub login and expires, after 90 days by default; each
+push to `master` and the weekly run create a new one.
 
 `deploy.sh all` stops before it contacts any node if the checksum differs. It
 prints the checksum of the agent that it ships; `deploy.sh audit` shows the

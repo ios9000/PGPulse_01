@@ -125,7 +125,7 @@ add_agent() {
 		cp "$PGPULSE_AGENT_BIN" "$bin"
 	else
 		command -v go >/dev/null || die "go is not installed; install it or set PGPULSE_AGENT_BIN to a pgpulse-agent for linux/amd64"
-		version="$(git -C "$HERE" describe --always --dirty)"
+		version="$(git -C "$HERE" describe --always --dirty --abbrev=12)"
 		info "building pgpulse-agent $version"
 		(cd "$HERE/../../.." && CGO_ENABLED=0 GOOS=linux GOARCH=amd64 \
 			go build -trimpath -ldflags "-s -w -X main.Version=$version" -o "$bin" ./cmd/pgpulse-agent) || die "pgpulse-agent does not build"
