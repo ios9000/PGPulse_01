@@ -1,3 +1,23 @@
+## [M17 hardened clients 2] — 2026-12-26 — the etcd client uses the v3 API
+
+Second of four parts of `docs/specs/hardened-clients.md`. PGPulse can now read an etcd that requires a client certificate and a login and has the v2 API switched off.
+
+### Added
+- `etcd_profile` on an instance says which connection profile to use for its `etcd_endpoints`. A profile can hold `username` and `password_file`, for etcd only. The user needs no role: PGPulse lists members and reads status, and never reads a key.
+- PGPulse signs in again when its token ends, when a member restarts and when the password file is replaced.
+- The startup checks of `patroni_profile` apply here too. The server also does not start when a password has no `ca_file`, its file is accessible to every user on the host or does not hold exactly one line, or an `etcd_profile` is combined with `etcd_ctl_path`.
+- The startup warning about plain HTTP to another host covers etcd addresses.
+
+### Changed
+- **etcd 3.4 or newer is needed**, with its v3 JSON gateway (on by default), for the server and for `pgpulse-agent`. The v2 API is no longer used. When the gateway is missing, the log says so.
+- `etcd_endpoints` that contain a user name or password stop the server at startup. Use a profile with `username` and `password_file`.
+- Endpoints are asked at the same time, so an unreachable member no longer delays the others.
+
+### Fixed
+- `cluster.etcd.leader_count` was always 0. It is now 1 when the cluster has a leader and 0 when it has none. When no endpoint can say who leads, and with `etcdctl` alone, there is no value and one warning in the log.
+
+---
+
 ## [M17 hardened clients 1] — 2026-12-26 — connection profiles and the Patroni client
 
 First of four parts of `docs/specs/hardened-clients.md`. PGPulse can now read a Patroni that requires TLS with a private CA and a client certificate.

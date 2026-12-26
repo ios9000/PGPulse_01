@@ -3,6 +3,7 @@ package config
 import (
 	"bytes"
 	"log/slog"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -15,6 +16,10 @@ connection_profiles:
     cert_file: /etc/pgpulse/tls/client.crt
     key_file: /etc/pgpulse/tls/client.key
     server_name: pg-01
+  - name: demo-etcd
+    ca_file: /etc/pgpulse/tls/ca.crt
+    username: pgpulse
+    password_file: /etc/pgpulse/secrets/etcd_password
 `
 	tests := []struct {
 		name     string
@@ -64,6 +69,29 @@ connection_profiles:
     patroni_url: "https://10.20.0.11:8008"
     patroni_profile: demo
     patroni_config: /etc/patroni/config.yml`, want: "cannot be combined"},
+		{name: "etcd profile used", profiles: profile, instance: `
+    etcd_endpoints: ["https://10.20.0.11:2379", "https://10.20.0.12:2379"]
+    etcd_profile: demo-etcd`},
+		{name: "plain etcd without a profile", instance: `
+    etcd_endpoints: ["http://10.20.0.11:2379", "10.20.0.12:2379"]
+    etcd_ctl_path: /usr/bin/etcdctl`},
+		{name: "unknown etcd profile", profiles: profile, instance: `
+    etcd_endpoints: ["https://10.20.0.11:2379"]
+    etcd_profile: other`, want: `etcd_profile "other" is not declared`},
+		{name: "etcd profile with one plain address", profiles: profile, instance: `
+    etcd_endpoints: ["https://10.20.0.11:2379", "http://10.20.0.12:2379"]
+    etcd_profile: demo-etcd`, want: "etcd_endpoints must start with https://"},
+		{name: "etcd profile without addresses", profiles: profile, instance: `
+    etcd_profile: demo-etcd`, want: "etcd_endpoints is not"},
+		{name: "password in an etcd address", instance: `
+    etcd_endpoints: ["http://10.20.0.11:2379", "http://root:hunter2@10.20.0.12:2379"]`, want: "etcd_endpoints must not contain a user name or password"},
+		{name: "etcd profile with etcdctl", profiles: profile, instance: `
+    etcd_endpoints: ["https://10.20.0.11:2379"]
+    etcd_profile: demo-etcd
+    etcd_ctl_path: /usr/bin/etcdctl`, want: "cannot be combined"},
+		{name: "profile with a password for Patroni", profiles: profile, instance: `
+    patroni_url: "https://10.20.0.11:8008"
+    patroni_profile: demo-etcd`, want: "which only etcd uses"},
 		{name: "invalid profile", profiles: `
 connection_profiles:
   - name: demo
@@ -89,6 +117,12 @@ instances:
 			if err != nil {
 				t.Fatalf("Load: %v", err)
 			}
+			if tt.name == "etcd profile used" {
+				p := cfg.ConnectionProfiles[1]
+				if p.Username != "pgpulse" || p.PasswordFile != "/etc/pgpulse/secrets/etcd_password" || cfg.Instances[0].ETCDProfile != "demo-etcd" {
+					t.Errorf("profile = %+v, instance = %+v", p, cfg.Instances[0])
+				}
+			}
 			if tt.name == "profile used" {
 				p := cfg.ConnectionProfiles[0]
 				if p.Name != "demo" || p.CAFile != "/etc/pgpulse/tls/ca.crt" || p.CertFile != "/etc/pgpulse/tls/client.crt" ||
@@ -109,6 +143,8 @@ func TestWarnPlainHTTPEndpoints(t *testing.T) {
 		{ID: "remote", PatroniURL: "http://10.20.0.11:8008"},
 		{ID: "tls", PatroniURL: "https://10.20.0.12:8008"},
 		{ID: "local", PatroniURL: "http://127.0.0.1:8008"},
+		{ID: "etcd", ETCDEndpoints: []string{"https://10.20.0.11:2379", "http://10.20.0.12:2379"}},
+		{ID: "local-etcd", ETCDEndpoints: []string{"http://localhost:2379"}},
 		{ID: "none"},
 		{ID: "disabled", PatroniURL: "http://10.20.0.13:8008", Enabled: &off},
 	}}
@@ -117,12 +153,12 @@ func TestWarnPlainHTTPEndpoints(t *testing.T) {
 	if !WarnPlainHTTPEndpoints(logger, cfg) {
 		t.Fatal("no warning")
 	}
-	if !strings.Contains(log.String(), `addresses="[remote: patroni_url]"`) {
+	if !strings.Contains(log.String(), `addresses="[remote: patroni_url etcd: etcd_endpoints]"`) {
 		t.Errorf("log = %s", log.String())
 	}
 
 	log.Reset()
-	cfg.Instances = cfg.Instances[1:]
+	cfg.Instances = slices.DeleteFunc(cfg.Instances, func(i InstanceConfig) bool { return i.ID == "remote" || i.ID == "etcd" })
 	if WarnPlainHTTPEndpoints(logger, cfg) || log.Len() != 0 {
 		t.Errorf("warned without a remote plain HTTP address: %s", log.String())
 	}

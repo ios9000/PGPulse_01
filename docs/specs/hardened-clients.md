@@ -94,6 +94,9 @@ package), 3.4.45, 3.5.37, 3.6.18 and 3.7.5.
 - The etcd client uses the v3 JSON gateway. The v2 API is off in a hardened cluster.
 - etcd 3.4.45 gives the status call to root only. There the leader is found through
   `etcd_server_is_leader` on `/metrics`, which needs only the certificate.
+- PGPulse asks every endpoint and takes the leader named in the newest raft term, so a
+  member that is cut off cannot report a second leader. When no endpoint can say who leads,
+  `cluster.etcd.leader_count` has no value; 0 means that there is no leader.
 
 ## 5. The agent
 
@@ -143,8 +146,8 @@ one secret cannot serve both purposes. The agent is not a user or an adapter in 
 
 | # | Pull request | Status |
 |---|---|---|
-| 1 | Profiles and Patroni client: `ca_file`, `cert_file`, `key_file`, `server_name`, `patroni_profile` | built |
-| 2 | etcd client on the v3 API: `username`, `password_file`, `etcd_profile` | planned |
+| 1 | Profiles and Patroni client: `ca_file`, `cert_file`, `key_file`, `server_name`, `patroni_profile` | merged (PR 39) |
+| 2 | etcd client on the v3 API: `username`, `password_file`, `etcd_profile` | built |
 | 3 | Agent TLS and authentication, in the agent and in the server's scraper: `token_file`, `agent_profile` | planned |
 | 4 | Cluster kit: client-only certificate and etcd user for PGPulse, etcd 3.5.37, the agent on both database nodes, new negative tests. Opens port 9187 from the management node, so it needs the owner's explicit approval | planned |
 

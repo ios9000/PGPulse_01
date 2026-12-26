@@ -3,6 +3,7 @@ package etcd
 import (
 	"context"
 	"errors"
+	"net/http"
 )
 
 var (
@@ -11,12 +12,23 @@ var (
 
 	// ErrETCDUnavailable is returned when ETCD cannot be reached.
 	ErrETCDUnavailable = errors.New("etcd unavailable")
+
+	// ErrLeaderUnknown is returned by GetMembers together with the members
+	// when they are known but which of them leads is not.
+	ErrLeaderUnknown = errors.New("etcd leader unknown")
 )
 
 // ETCDConfig holds configuration for building an ETCD provider.
 type ETCDConfig struct {
 	Endpoints []string
 	CtlPath   string
+
+	// HTTPClient is the client for Endpoints, normally from a connection
+	// profile. Nil means a plain client without a private CA or certificate.
+	HTTPClient *http.Client
+
+	// Login signs in to etcd. Nil means etcd runs without authentication.
+	Login Login
 }
 
 // ETCDMember represents a single node in an ETCD cluster.
@@ -32,6 +44,7 @@ type ETCDMember struct {
 
 // ETCDProvider defines the interface for interacting with an ETCD cluster.
 type ETCDProvider interface {
+	// GetMembers returns the members, also next to an ErrLeaderUnknown error.
 	GetMembers(ctx context.Context) ([]ETCDMember, error)
 	GetEndpointHealth(ctx context.Context) (map[string]bool, error)
 }
@@ -43,7 +56,12 @@ func NewProvider(cfg ETCDConfig) ETCDProvider {
 	var providers []ETCDProvider
 
 	if len(cfg.Endpoints) > 0 {
-		providers = append(providers, NewHTTPProvider(cfg.Endpoints))
+		h := NewHTTPProvider(cfg.Endpoints)
+		if cfg.HTTPClient != nil {
+			h.httpClient = cfg.HTTPClient
+		}
+		h.login = cfg.Login
+		providers = append(providers, h)
 	}
 	if cfg.CtlPath != "" {
 		providers = append(providers, NewShellProvider(cfg.CtlPath, cfg.Endpoints))

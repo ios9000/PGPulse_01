@@ -285,6 +285,53 @@ func TestReload_RefusesOpenedUpKey(t *testing.T) {
 	}
 }
 
+func TestLogin(t *testing.T) {
+	ca := testpki.NewCA(t, "cluster")
+	file := filepath.Join(t.TempDir(), "password")
+	write := func(content string, mode os.FileMode) {
+		t.Helper()
+		tmp := file + ".new"
+		if err := os.WriteFile(tmp, []byte(content), mode); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Rename(tmp, file); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("secret-1\r\n", 0o600)
+	r, log := open(t, Profile{Name: "p", CAFile: ca.File, Username: "pgpulse", PasswordFile: file})
+	login := r.Login("p")
+	check := func(step, want string) {
+		t.Helper()
+		if user, password := login(); user != "pgpulse" || password != want {
+			t.Errorf("%s: login = %q, %q; want password %q", step, user, password, want)
+		}
+	}
+
+	check("start", "secret-1")
+	write(" secret 2 \n", 0o600)
+	check("replaced", " secret 2 ")
+	write("", 0o600)
+	check("replaced with an empty file", " secret 2 ")
+	if runtime.GOOS != "windows" {
+		write("secret-3", 0o644)
+		check("replaced with a file everyone can read", " secret 2 ")
+		if !strings.Contains(log.String(), "accessible to every user") {
+			t.Errorf("reason not logged:\n%s", log)
+		}
+	}
+	for _, secret := range []string{"secret-1", "secret 2", "secret-3"} {
+		if strings.Contains(log.String(), secret) {
+			t.Errorf("the log contains the password %q:\n%s", secret, log)
+		}
+	}
+
+	noLogin, _ := open(t, Profile{Name: "p", CAFile: ca.File})
+	if noLogin.Login("p") != nil || r.Login("q") != nil || (*Registry)(nil).Login("p") != nil {
+		t.Error("a login without a username")
+	}
+}
+
 func TestOpen_RefusesBadFiles(t *testing.T) {
 	ca := testpki.NewCA(t, "cluster")
 	pair, other := ca.Issue(testpki.Leaf{}), ca.Issue(testpki.Leaf{})
@@ -309,6 +356,9 @@ func TestOpen_RefusesBadFiles(t *testing.T) {
 		{"CA file is not PEM", Profile{CAFile: write("ca", "hello")}, "contains no certificate"},
 		{"damaged CA", Profile{CAFile: write("ca", "-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----\n")}, "ca_file"},
 		{"private key as CA", Profile{CAFile: pair.KeyFile}, "certificates only"},
+		{"missing password", Profile{CAFile: ca.File, Username: "u", PasswordFile: missing}, "missing"},
+		{"empty password", Profile{CAFile: ca.File, Username: "u", PasswordFile: write("pw", "\n")}, "is empty"},
+		{"two passwords", Profile{CAFile: ca.File, Username: "u", PasswordFile: write("pw", "one\ntwo\n")}, "one line"},
 		{"key of another certificate", Profile{CertFile: pair.CertFile, KeyFile: other.KeyFile}, "does not match"},
 	}
 	for _, tt := range tests {
@@ -355,6 +405,10 @@ func TestValidateAll(t *testing.T) {
 		{"same name twice", []Profile{{Name: "a", CAFile: "ca"}, {Name: "a", CAFile: "ca"}}, "used twice"},
 		{"certificate without key", []Profile{{Name: "a", CAFile: "ca", CertFile: "c"}}, "set together"},
 		{"key without certificate", []Profile{{Name: "a", CAFile: "ca", KeyFile: "k"}}, "set together"},
+		{"password", []Profile{{Name: "a", CAFile: "ca", Username: "u", PasswordFile: "f"}}, ""},
+		{"username without password", []Profile{{Name: "a", CAFile: "ca", Username: "u"}}, "set together"},
+		{"password without username", []Profile{{Name: "a", CAFile: "ca", PasswordFile: "f"}}, "set together"},
+		{"password without CA", []Profile{{Name: "a", CertFile: "c", KeyFile: "k", Username: "u", PasswordFile: "f"}}, "needs ca_file"},
 		{"nothing set", []Profile{{Name: "a", ServerName: "x"}}, "changes nothing"},
 	}
 	for _, tt := range tests {
