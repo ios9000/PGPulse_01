@@ -27,8 +27,11 @@ func (s *APIServer) handleOSMetrics(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	scraper := agent.NewScraper(cfg.AgentURL)
-	snap, err := scraper.ScrapeOS(r.Context())
+	var snap *agent.OSSnapshot
+	scraper, err := agent.NewScraper(cfg.AgentURL, cfg.AgentProfile, s.profiles)
+	if err == nil {
+		snap, err = scraper.ScrapeOS(r.Context())
+	}
 	if err != nil {
 		s.logger.Warn("failed to scrape OS metrics", "instance", id, "error", err)
 		writeJSON(w, http.StatusOK, map[string]interface{}{
@@ -63,8 +66,11 @@ func (s *APIServer) handleClusterMetrics(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
-	scraper := agent.NewScraper(cfg.AgentURL)
-	snap, err := scraper.ScrapeCluster(r.Context())
+	var snap *agent.ClusterSnapshot
+	scraper, err := agent.NewScraper(cfg.AgentURL, cfg.AgentProfile, s.profiles)
+	if err == nil {
+		snap, err = scraper.ScrapeCluster(r.Context())
+	}
 	if err != nil {
 		s.logger.Warn("failed to scrape cluster metrics", "instance", id, "error", err)
 		writeJSON(w, http.StatusOK, map[string]interface{}{

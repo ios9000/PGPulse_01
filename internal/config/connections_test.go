@@ -20,6 +20,9 @@ connection_profiles:
     ca_file: /etc/pgpulse/tls/ca.crt
     username: pgpulse
     password_file: /etc/pgpulse/secrets/etcd_password
+  - name: demo-agent
+    ca_file: /etc/pgpulse/tls/ca.crt
+    token_file: /etc/pgpulse/secrets/agent_token
 `
 	tests := []struct {
 		name     string
@@ -92,6 +95,31 @@ connection_profiles:
 		{name: "profile with a password for Patroni", profiles: profile, instance: `
     patroni_url: "https://10.20.0.11:8008"
     patroni_profile: demo-etcd`, want: "which only etcd uses"},
+		{name: "agent profile used", profiles: profile, instance: `
+    agent_url: "https://10.20.0.11:9187"
+    agent_profile: demo-agent`},
+		{name: "agent profile with a certificate only", profiles: profile, instance: `
+    agent_url: "https://10.20.0.11:9187"
+    agent_profile: demo`},
+		{name: "unknown agent profile", profiles: profile, instance: `
+    agent_url: "https://10.20.0.11:9187"
+    agent_profile: other`, want: `agent_profile "other" is not declared`},
+		{name: "agent profile with a plain address", profiles: profile, instance: `
+    agent_url: "http://10.20.0.11:9187"
+    agent_profile: demo-agent`, want: "agent_url must start with https://"},
+		{name: "agent profile without an address", profiles: profile, instance: `
+    agent_profile: demo-agent`, want: "agent_url is not"},
+		{name: "password in the agent address", instance: `
+    agent_url: "http://x:hunter2@10.20.0.11:9187"`, want: "agent_url must not contain a user name or password"},
+		{name: "profile with a password for the agent", profiles: profile, instance: `
+    agent_url: "https://10.20.0.11:9187"
+    agent_profile: demo-etcd`, want: "which only etcd uses"},
+		{name: "profile with a token for Patroni", profiles: profile, instance: `
+    patroni_url: "https://10.20.0.11:8008"
+    patroni_profile: demo-agent`, want: "which only the agent uses"},
+		{name: "profile with a token for etcd", profiles: profile, instance: `
+    etcd_endpoints: ["https://10.20.0.11:2379"]
+    etcd_profile: demo-agent`, want: "which only the agent uses"},
 		{name: "invalid profile", profiles: `
 connection_profiles:
   - name: demo
@@ -116,6 +144,11 @@ instances:
 			}
 			if err != nil {
 				t.Fatalf("Load: %v", err)
+			}
+			if tt.name == "agent profile used" {
+				if p, inst := cfg.ConnectionProfiles[2], cfg.Instances[0]; p.TokenFile != "/etc/pgpulse/secrets/agent_token" || inst.AgentProfile != "demo-agent" {
+					t.Errorf("profile = %+v, instance = %+v", p, inst)
+				}
 			}
 			if tt.name == "etcd profile used" {
 				p := cfg.ConnectionProfiles[1]
@@ -145,6 +178,7 @@ func TestWarnPlainHTTPEndpoints(t *testing.T) {
 		{ID: "local", PatroniURL: "http://127.0.0.1:8008"},
 		{ID: "etcd", ETCDEndpoints: []string{"https://10.20.0.11:2379", "http://10.20.0.12:2379"}},
 		{ID: "local-etcd", ETCDEndpoints: []string{"http://localhost:2379"}},
+		{ID: "agent", AgentURL: "http://10.20.0.11:9187"},
 		{ID: "none"},
 		{ID: "disabled", PatroniURL: "http://10.20.0.13:8008", Enabled: &off},
 	}}
@@ -153,12 +187,12 @@ func TestWarnPlainHTTPEndpoints(t *testing.T) {
 	if !WarnPlainHTTPEndpoints(logger, cfg) {
 		t.Fatal("no warning")
 	}
-	if !strings.Contains(log.String(), `addresses="[remote: patroni_url etcd: etcd_endpoints]"`) {
+	if !strings.Contains(log.String(), `addresses="[remote: patroni_url etcd: etcd_endpoints agent: agent_url]"`) {
 		t.Errorf("log = %s", log.String())
 	}
 
 	log.Reset()
-	cfg.Instances = slices.DeleteFunc(cfg.Instances, func(i InstanceConfig) bool { return i.ID == "remote" || i.ID == "etcd" })
+	cfg.Instances = slices.DeleteFunc(cfg.Instances, func(i InstanceConfig) bool { return i.ID == "remote" || i.ID == "etcd" || i.ID == "agent" })
 	if WarnPlainHTTPEndpoints(logger, cfg) || log.Len() != 0 {
 		t.Errorf("warned without a remote plain HTTP address: %s", log.String())
 	}

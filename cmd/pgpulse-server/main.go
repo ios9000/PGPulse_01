@@ -695,6 +695,7 @@ func startServer(ctx context.Context, stop context.CancelFunc, cfg config.Config
 	orch := orchestrator.New(cfg, store, logger, evaluator, dispatcher, instStore)
 	orch.SetConnectionProfiles(profiles)
 	apiServer.SetConnProvider(orch)
+	apiServer.SetConnectionProfiles(profiles)
 
 	// M15_01: Wire forecast engine with orchestrator as ConnProvider.
 	if fcEngine != nil {

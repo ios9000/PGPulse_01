@@ -137,7 +137,7 @@ ALTER ROLE pgpulse_monitor CONNECTION LIMIT 20;
 
 `pg_monitor` alone is enough for every PostgreSQL metric. With `os_metrics.method: sql` but without the two file-read grants PGPulse logs one warning per instance, reports no OS metrics over SQL, and checks again every 10 minutes, so a grant added later is picked up without a restart. The [conformance matrix](docs/conformance/README.md) records this for PostgreSQL 14 to 18.
 
-OS metrics come from the Linux agent by default (`os_metrics.method: agent`): run `cmd/pgpulse-agent` on the database host and set the instance's `agent_url`. An instance without `agent_url` has no OS metrics, unless PostgreSQL runs on the same Linux machine as PGPulse, and the server logs a warning naming it. Where no agent can be installed, `os_metrics.method: sql` (or `os_metrics_method: sql` on one instance) opts in to reading `/proc` through PostgreSQL, which needs the two file-read grants above.
+OS metrics come from the Linux agent by default (`os_metrics.method: agent`): run `cmd/pgpulse-agent` on the database host and set the instance's `agent_url` and `agent_profile`. On a network address the agent serves HTTPS only and asks callers for a client certificate or a token; see [configs/pgpulse-agent.example.yml](configs/pgpulse-agent.example.yml). An instance without `agent_url` has no OS metrics, unless PostgreSQL runs on the same Linux machine as PGPulse, and the server logs a warning naming it. Where no agent can be installed, `os_metrics.method: sql` (or `os_metrics_method: sql` on one instance) opts in to reading `/proc` through PostgreSQL, which needs the two file-read grants above.
 
 ## Download
 

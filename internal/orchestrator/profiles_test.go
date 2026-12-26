@@ -170,6 +170,60 @@ func TestETCDProvider_ConnectionProfile(t *testing.T) {
 	}
 }
 
+func TestAgentScraper_ConnectionProfile(t *testing.T) {
+	ca := testpki.NewCA(t, "cluster")
+	client := ca.Issue(testpki.Leaf{DNSNames: []string{"pgpulse"}})
+	token := strings.Repeat("a", 40)
+	tokenFile := filepath.Join(t.TempDir(), "agent_token")
+	if err := os.WriteFile(tokenFile, []byte(token+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	profiles, err := connprofile.Open([]connprofile.Profile{
+		{Name: "demo", CAFile: ca.File, CertFile: client.CertFile, KeyFile: client.KeyFile, TokenFile: tokenFile},
+	}, slog.New(slog.DiscardHandler))
+	if err != nil {
+		t.Fatal(err)
+	}
+	requests := 0
+	url := newHardenedServer(t, ca, func(w http.ResponseWriter, r *http.Request) {
+		requests++
+		if got := r.Header.Get("Authorization"); got != "Bearer "+token {
+			t.Errorf("Authorization = %q", got)
+		}
+		_, _ = io.WriteString(w, `{"hostname": "pg-01"}`)
+	})
+
+	r := &instanceRunner{cfg: config.InstanceConfig{ID: "pg-01", AgentURL: url, AgentProfile: "demo"}, profiles: profiles}
+	scraper, err := r.agentScraper()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if snap, err := scraper.ScrapeOS(context.Background()); err != nil || snap.Hostname != "pg-01" || requests != 1 {
+		t.Errorf("snapshot = %+v, err = %v, requests = %d", snap, err, requests)
+	}
+
+	r.cfg.AgentURL = ""
+	if scraper, err := r.agentScraper(); scraper != nil || err != nil {
+		t.Errorf("without an agent: %v, %v", scraper, err)
+	}
+
+	// An unusable profile leaves the instance without OS metrics. It must not
+	// fall back to a plain connection, nor to this machine's own /proc.
+	var log bytes.Buffer
+	broken := &instanceRunner{
+		cfg: config.InstanceConfig{ID: "pg-01", DSN: "postgres://pgpulse@localhost/postgres", AgentURL: url,
+			AgentProfile: "other", OSMetricsMethod: config.OSMetricsMethodAgent},
+		logger: slog.New(slog.NewTextHandler(&log, nil)),
+	}
+	broken.buildCollectors()
+	if names := osCollectorNames(broken); len(names) != 0 {
+		t.Errorf("OS collectors = %v, want none", names)
+	}
+	if !strings.Contains(log.String(), "no OS metrics for this instance") || requests != 1 {
+		t.Errorf("requests = %d, log = %s", requests, log.String())
+	}
+}
+
 func TestConfigForRecord(t *testing.T) {
 	yaml := config.InstanceConfig{
 		ID: "pg-01", Name: "old name", DSN: "postgres://old", MaxConns: 9,

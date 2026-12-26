@@ -10,6 +10,15 @@ import (
 	"time"
 )
 
+func plainScraper(t *testing.T, url string) *Scraper {
+	t.Helper()
+	s, err := NewScraper(url, "", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return s
+}
+
 func TestScraper_ScrapeOS_Success(t *testing.T) {
 	expected := &OSSnapshot{
 		CollectedAt: time.Date(2026, 3, 8, 12, 0, 0, 0, time.UTC),
@@ -42,7 +51,7 @@ func TestScraper_ScrapeOS_Success(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	scraper := NewScraper(srv.URL)
+	scraper := plainScraper(t, srv.URL)
 	snap, err := scraper.ScrapeOS(context.Background())
 	if err != nil {
 		t.Fatalf("ScrapeOS returned error: %v", err)
@@ -65,7 +74,7 @@ func TestScraper_ScrapeOS_Non200(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	scraper := NewScraper(srv.URL)
+	scraper := plainScraper(t, srv.URL)
 	_, err := scraper.ScrapeOS(context.Background())
 	if err == nil {
 		t.Fatal("expected error for non-200 response, got nil")
@@ -83,7 +92,7 @@ func TestScraper_IsAlive_True(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	scraper := NewScraper(srv.URL)
+	scraper := plainScraper(t, srv.URL)
 	if !scraper.IsAlive(context.Background()) {
 		t.Error("IsAlive returned false, expected true")
 	}
@@ -98,7 +107,7 @@ func TestScraper_IsAlive_False(t *testing.T) {
 	addr := listener.Addr().String()
 	_ = listener.Close()
 
-	scraper := NewScraper("http://" + addr)
+	scraper := plainScraper(t, "http://"+addr)
 	if scraper.IsAlive(context.Background()) {
 		t.Error("IsAlive returned true for unreachable server, expected false")
 	}
@@ -115,7 +124,7 @@ func TestScraper_ScrapeCluster_Success(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	scraper := NewScraper(srv.URL)
+	scraper := plainScraper(t, srv.URL)
 	snap, err := scraper.ScrapeCluster(context.Background())
 	if err != nil {
 		t.Fatalf("ScrapeCluster returned error: %v", err)
