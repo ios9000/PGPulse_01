@@ -268,6 +268,7 @@ type InstanceConfig struct {
 
 	// ETCD (M6)
 	ETCDEndpoints []string `koanf:"etcd_endpoints"` // optional: ["http://host:2379"]
+	ETCDProfile   string   `koanf:"etcd_profile"`   // optional: connection_profiles name; needs https endpoints
 	ETCDCtlPath   string   `koanf:"etcd_ctl_path"`  // optional: "/usr/local/bin/etcdctl"
 
 	// Per-database analysis (M7)

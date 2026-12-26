@@ -1,6 +1,9 @@
 package etcd
 
-import "context"
+import (
+	"context"
+	"errors"
+)
 
 // FallbackProvider tries the primary ETCDProvider first; if it returns an error,
 // the secondary is attempted.
@@ -17,10 +20,10 @@ func NewFallbackProvider(primary, secondary ETCDProvider) *FallbackProvider {
 // GetMembers tries primary, falls back to secondary on error.
 func (f *FallbackProvider) GetMembers(ctx context.Context) ([]ETCDMember, error) {
 	members, err := f.primary.GetMembers(ctx)
-	if err != nil {
+	if err != nil && !errors.Is(err, ErrLeaderUnknown) {
 		return f.secondary.GetMembers(ctx)
 	}
-	return members, nil
+	return members, err
 }
 
 // GetEndpointHealth tries primary, falls back to secondary on error.

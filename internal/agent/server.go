@@ -128,7 +128,8 @@ func (s *Server) handleMetricsCluster(w http.ResponseWriter, r *http.Request) {
 		members, err := s.cfg.ETCDProvider.GetMembers(ctx)
 		if err != nil {
 			s.logger.Warn("failed to get etcd members", "error", err)
-		} else {
+		}
+		if err == nil || errors.Is(err, etcd.ErrLeaderUnknown) {
 			snap.ETCD = members
 		}
 	}

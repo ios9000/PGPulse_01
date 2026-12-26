@@ -24,6 +24,8 @@ type ClusterCollector struct {
 	patroni    patroni.PatroniProvider
 	etcd       etcd.ETCDProvider
 	logger     *slog.Logger
+
+	leaderUnknown bool // the last poll could not tell which etcd member leads
 }
 
 // NewClusterCollector creates a ClusterCollector with the given providers.
@@ -92,11 +94,22 @@ func (c *ClusterCollector) Collect(ctx context.Context, _ *pgx.Conn, _ InstanceC
 	// ETCD
 	if c.etcd != nil {
 		members, err := c.etcd.GetMembers(ctx)
-		if err != nil {
+		switch {
+		case errors.Is(err, etcd.ErrLeaderUnknown):
+			// Leave leader_count out: a 0 would say that there is no leader.
+			// Logged once, because with etcdctl alone it is always the case.
+			if !c.leaderUnknown {
+				c.logger.Warn("etcd leader could not be determined, no cluster.etcd.leader_count until it can",
+					"instance", c.instanceID, "error", err)
+			}
+			c.leaderUnknown = true
+			points = append(points, point("cluster.etcd.member_count", float64(len(members)), nil))
+		case err != nil:
 			if !errors.Is(err, etcd.ErrETCDNotConfigured) {
 				c.logger.Warn("etcd member list collection failed", "instance", c.instanceID, "error", err)
 			}
-		} else {
+		default:
+			c.leaderUnknown = false
 			var leaderCount float64
 			for _, m := range members {
 				if m.IsLeader {

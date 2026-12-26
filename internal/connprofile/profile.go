@@ -17,6 +17,7 @@ import (
 	"os"
 	"regexp"
 	"runtime"
+	"strings"
 	"time"
 )
 
@@ -36,6 +37,12 @@ type Profile struct {
 	// ServerName is the name expected in the server's certificate, for a
 	// certificate that does not carry the address PGPulse connects to.
 	ServerName string `koanf:"server_name"`
+
+	// Username and PasswordFile sign PGPulse in to etcd. The file holds the
+	// password on one line. They need CAFile, so that the password goes only
+	// to a server certified by that CA.
+	Username     string `koanf:"username"`
+	PasswordFile string `koanf:"password_file"`
 }
 
 var validName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,62}$`)
@@ -50,6 +57,12 @@ func (p Profile) Validate() error {
 	}
 	if p.CAFile == "" && p.CertFile == "" {
 		return errors.New("set ca_file, or cert_file and key_file: a profile without them changes nothing")
+	}
+	if (p.Username == "") != (p.PasswordFile == "") {
+		return errors.New("username and password_file must be set together")
+	}
+	if p.Username != "" && p.CAFile == "" {
+		return errors.New("username needs ca_file, so that the password is sent only to a server certified by that CA")
 	}
 	return nil
 }
@@ -72,9 +85,10 @@ func ValidateAll(profiles []Profile) error {
 
 // material is what the files of a profile contained at one moment.
 type material struct {
-	tls    *tls.Config
-	certs  []certExpiry
-	stamps []fileStamp
+	tls      *tls.Config
+	certs    []certExpiry
+	stamps   []fileStamp
+	password string
 }
 
 type certExpiry struct {
@@ -103,7 +117,7 @@ func (p Profile) load() (*material, error) {
 
 	// Files are stamped before they are read: a file replaced in between then
 	// looks changed on the next check instead of being missed.
-	for _, path := range []string{p.CAFile, p.CertFile, p.KeyFile} {
+	for _, path := range []string{p.CAFile, p.CertFile, p.KeyFile, p.PasswordFile} {
 		if path == "" {
 			continue
 		}
@@ -134,7 +148,35 @@ func (p Profile) load() (*material, error) {
 		m.tls.Certificates = []tls.Certificate{pair}
 		m.certs = append(m.certs, certExpiry{file: p.CertFile, subject: pair.Leaf.Subject.String(), notAfter: pair.Leaf.NotAfter})
 	}
+
+	if p.PasswordFile != "" {
+		password, err := loadPassword(p.PasswordFile)
+		if err != nil {
+			return nil, err
+		}
+		m.password = password
+	}
 	return m, nil
+}
+
+// loadPassword reads a file that holds one password. The line end after it is
+// not part of the password; anything else is.
+func loadPassword(path string) (string, error) {
+	if err := checkPrivate(path); err != nil {
+		return "", err
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return "", err
+	}
+	password := strings.TrimRight(string(data), "\r\n")
+	if password == "" {
+		return "", fmt.Errorf("password_file %s is empty", path)
+	}
+	if strings.ContainsAny(password, "\r\n") {
+		return "", fmt.Errorf("password_file %s must hold one line", path)
+	}
+	return password, nil
 }
 
 // loadCAs reads a PEM bundle. Unlike CertPool.AppendCertsFromPEM it refuses a

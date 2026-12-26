@@ -63,6 +63,19 @@ func (r *Registry) HTTPClient(name string, timeout time.Duration) (*http.Client,
 	}, nil
 }
 
+// Login returns a function that gives the user name and the current password of
+// the named profile, or nil when the profile has none.
+func (r *Registry) Login(name string) func() (username, password string) {
+	if r == nil || r.entries[name] == nil || r.entries[name].profile.Username == "" {
+		return nil
+	}
+	e := r.entries[name]
+	return func() (string, string) {
+		_, password := e.current()
+		return e.profile.Username, password
+	}
+}
+
 // entry is one opened profile. It is the http.RoundTripper of its clients.
 type entry struct {
 	profile Profile
@@ -84,14 +97,15 @@ func (e *entry) RoundTrip(req *http.Request) (*http.Response, error) {
 		}
 		return nil, fmt.Errorf("connection profile %q is for https addresses only", e.profile.Name)
 	}
-	return e.current().RoundTrip(req)
+	transport, _ := e.current()
+	return transport.RoundTrip(req)
 }
 
-// current returns the transport for the files as they are now. When a file
+// current returns the transport and password for the files as they are now. When a file
 // changed, all of them are read again. If that fails, for example because the
 // new certificate is in place but its key is not yet, the previous ones stay
 // in use and the next request tries again.
-func (e *entry) current() *http.Transport {
+func (e *entry) current() (transport *http.Transport, password string) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 
@@ -112,7 +126,7 @@ func (e *entry) current() *http.Transport {
 	if !e.now().Before(e.nextExpiry) {
 		e.warnExpiry()
 	}
-	return e.transport
+	return e.transport, e.material.password
 }
 
 func (e *entry) filesChanged() bool {

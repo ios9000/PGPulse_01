@@ -9,11 +9,15 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/ios9000/PGPulse_01/internal/cluster/etcd"
 	"github.com/ios9000/PGPulse_01/internal/cluster/patroni"
 	"github.com/ios9000/PGPulse_01/internal/config"
 	"github.com/ios9000/PGPulse_01/internal/connprofile"
@@ -21,18 +25,11 @@ import (
 	"github.com/ios9000/PGPulse_01/internal/testpki"
 )
 
-// newHardenedPatroni serves GET /cluster the way a Patroni with
-// verify_client: required does, and counts the requests that got through.
-func newHardenedPatroni(t *testing.T, ca *testpki.CA) (url string, requests *int) {
+// newHardenedServer starts an HTTPS server that requires a client certificate
+// from ca, like Patroni and etcd do in the cluster kit.
+func newHardenedServer(t *testing.T, ca *testpki.CA, handler http.HandlerFunc) (url string) {
 	t.Helper()
-	requests = new(int)
-	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		*requests++
-		if r.Header.Get("Authorization") != "" {
-			t.Errorf("PGPulse sent credentials to Patroni")
-		}
-		_, _ = io.WriteString(w, `{"scope": "demo", "members": [{"name": "pg-01", "role": "leader", "state": "running", "lag": 0}]}`)
-	}))
+	srv := httptest.NewUnstartedServer(handler)
 	srv.Config.ErrorLog = slog.NewLogLogger(slog.DiscardHandler, slog.LevelError)
 	srv.TLS = &tls.Config{
 		Certificates: []tls.Certificate{ca.Issue(testpki.Leaf{IPs: []string{"127.0.0.1"}}).TLS(t)},
@@ -41,7 +38,7 @@ func newHardenedPatroni(t *testing.T, ca *testpki.CA) (url string, requests *int
 	}
 	srv.StartTLS()
 	t.Cleanup(srv.Close)
-	return srv.URL, requests
+	return srv.URL
 }
 
 func TestPatroniProvider_ConnectionProfile(t *testing.T) {
@@ -53,7 +50,14 @@ func TestPatroniProvider_ConnectionProfile(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	url, requests := newHardenedPatroni(t, ca)
+	requests := 0
+	url := newHardenedServer(t, ca, func(w http.ResponseWriter, r *http.Request) {
+		requests++
+		if r.Header.Get("Authorization") != "" {
+			t.Errorf("PGPulse sent credentials to Patroni")
+		}
+		_, _ = io.WriteString(w, `{"scope": "demo", "members": [{"name": "pg-01", "role": "leader", "state": "running", "lag": 0}]}`)
+	})
 
 	state := func(profile string, reg *connprofile.Registry) (*patroni.ClusterState, string, error) {
 		var log bytes.Buffer
@@ -70,8 +74,8 @@ func TestPatroniProvider_ConnectionProfile(t *testing.T) {
 	if err != nil || s.ClusterName != "demo" || len(s.Members) != 1 {
 		t.Fatalf("with the profile: state = %+v, err = %v", s, err)
 	}
-	if *requests != 1 {
-		t.Fatalf("requests = %d, want 1", *requests)
+	if requests != 1 {
+		t.Fatalf("requests = %d, want 1", requests)
 	}
 
 	if _, _, err := state("", profiles); !errors.Is(err, patroni.ErrPatroniUnavailable) {
@@ -87,8 +91,82 @@ func TestPatroniProvider_ConnectionProfile(t *testing.T) {
 			t.Errorf("%s: not logged: %q", name, log)
 		}
 	}
-	if *requests != 1 {
-		t.Errorf("a refused request reached Patroni: %d", *requests)
+	if requests != 1 {
+		t.Errorf("a refused request reached Patroni: %d", requests)
+	}
+}
+
+func TestETCDProvider_ConnectionProfile(t *testing.T) {
+	ca := testpki.NewCA(t, "cluster")
+	client := ca.Issue(testpki.Leaf{DNSNames: []string{"pgpulse"}})
+	passwordFile := filepath.Join(t.TempDir(), "etcd_password")
+	if err := os.WriteFile(passwordFile, []byte("pw\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	profiles, err := connprofile.Open([]connprofile.Profile{
+		{Name: "demo-etcd", CAFile: ca.File, CertFile: client.CertFile, KeyFile: client.KeyFile,
+			Username: "pgpulse", PasswordFile: passwordFile},
+		{Name: "no-login", CAFile: ca.File, CertFile: client.CertFile, KeyFile: client.KeyFile},
+	}, slog.New(slog.DiscardHandler))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var paths []string
+	url := newHardenedServer(t, ca, func(w http.ResponseWriter, r *http.Request) {
+		paths = append(paths, r.URL.Path)
+		body, _ := io.ReadAll(r.Body)
+		if r.URL.Path == "/v3/auth/authenticate" {
+			if string(body) != `{"name":"pgpulse","password":"pw"}` {
+				t.Errorf("sign-in = %s", body)
+			}
+			_, _ = io.WriteString(w, `{"token":"t.1"}`)
+			return
+		}
+		if r.Header.Get("Authorization") != "t.1" {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		_, _ = io.WriteString(w, `{"header":{"member_id":"1","raft_term":"2"},"leader":"1","members":[{"ID":"1","name":"pg-01"}]}`)
+	})
+
+	members := func(profile string, reg *connprofile.Registry) ([]etcd.ETCDMember, string, error) {
+		var log bytes.Buffer
+		r := &instanceRunner{
+			cfg:      config.InstanceConfig{ID: "pg-01", ETCDEndpoints: []string{url}, ETCDProfile: profile},
+			logger:   slog.New(slog.NewTextHandler(&log, nil)),
+			profiles: reg,
+		}
+		m, err := r.etcdProvider().GetMembers(context.Background())
+		return m, log.String(), err
+	}
+
+	m, _, err := members("demo-etcd", profiles)
+	if err != nil || len(m) != 1 || !m[0].IsLeader {
+		t.Fatalf("with the profile: members = %+v, err = %v", m, err)
+	}
+	if want := []string{"/v3/auth/authenticate", "/v3/cluster/member/list", "/v3/maintenance/status"}; !slices.Equal(paths, want) {
+		t.Errorf("requests = %v, want %v", paths, want)
+	}
+
+	if _, _, err := members("no-login", profiles); err == nil || !strings.Contains(err.Error(), "status 401") {
+		t.Errorf("without a login: err = %v, want status 401", err)
+	}
+	paths = nil
+	if _, _, err := members("", profiles); !errors.Is(err, etcd.ErrETCDUnavailable) {
+		t.Errorf("without a profile: err = %v, want ErrETCDUnavailable", err)
+	}
+	// A profile that is not there must not turn into a connection without one.
+	for name, reg := range map[string]*connprofile.Registry{"unknown profile": profiles, "no registry": nil} {
+		_, log, err := members("other", reg)
+		if !errors.Is(err, etcd.ErrETCDNotConfigured) {
+			t.Errorf("%s: err = %v, want ErrETCDNotConfigured", name, err)
+		}
+		if !strings.Contains(log, "no etcd metrics for this instance") {
+			t.Errorf("%s: not logged: %q", name, log)
+		}
+	}
+	if len(paths) != 0 {
+		t.Errorf("refused requests reached etcd: %v", paths)
 	}
 }
 

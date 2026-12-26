@@ -58,7 +58,7 @@ if configured, Patroni/etcd cluster membership (`internal/cluster/patroni/provid
 | PGPulse storage PostgreSQL (`storage.dsn`) | when configured | `internal/storage/pool.go:19-28` | Per DSN. |
 | `pgpulse-agent` (`instances[].agent_url`) | when `agent_url` is set | `internal/agent/scraper.go:22-70`, `internal/collector/os.go:44`, `internal/api/os.go:30`, `:66` | Plain HTTP GET, no auth header, 10 s timeout. |
 | Patroni REST (`patroni_url`) | when configured | `internal/cluster/patroni/rest.go`, `internal/connprofile/` | With `patroni_profile`: TLS 1.2 or later, the profile's CA only, PGPulse's client certificate, no redirects; an unusable profile means no connection, never a plain one. Without a profile the address decides (`http://` to another host logs a warning at startup). PGPulse sends no password and supports none: Patroni needs it only for changes. |
-| etcd HTTP (`etcd_endpoints`) | when configured | `internal/cluster/etcd/http.go:23-129` | No auth, no client certificates. |
+| etcd v3 JSON gateway, `/health` and `/metrics` (`etcd_endpoints`) | when configured | `internal/cluster/etcd/http.go`, `internal/connprofile/` | With `etcd_profile`: as for Patroni, plus an optional user and password. The password is read from a file, needs `ca_file`, and is sent to etcd's sign-in call only. PGPulse calls member list and status and reads no key; its etcd user needs no role. |
 | SMTP (`alerting.email`) | when alerting with the `email` channel is enabled | `internal/alert/notifier/email.go:60-100` | Opportunistic STARTTLS — skipped if the server does not offer it (`:74`); `tls_skip_verify` option (`:77`); PLAIN auth (`:86`). |
 | Any PostgreSQL DSN supplied in a request body | `POST /api/v1/instances/{id}/test` | `internal/api/instances_crud.go` (`handleTestConnection`), `internal/api/dsn_validate.go` | Connects to the caller-supplied TCP host/port. The DSN is rebuilt from an allow-list (host, port, user, password, dbname, sslmode); Unix sockets and file-reading parameters are refused; the answer is a category (`ok`, `unreachable`, `auth_failed`, `tls_failed`, `failed`), not the driver error. The category still tells a caller with `instance_mgmt` whether a port is open. |
 
@@ -68,7 +68,7 @@ only `email.go`, and the only HTTP clients are the agent, Patroni and etcd clien
 PGPulse (server and agent) may also **execute local binaries** `patronictl` and `etcdctl` with fixed arguments when
 Patroni/etcd shell integration is configured (`internal/cluster/patroni/shell.go:38`, `:140-160`;
 `internal/cluster/etcd/shell.go:36`, `:113`; wired per instance in `buildCollectors`, `internal/orchestrator/runner.go`).
-An instance with a `patroni_profile` cannot use `patronictl` (rejected at startup).
+An instance with a `patroni_profile` cannot use `patronictl`, and one with an `etcd_profile` cannot use `etcdctl` (rejected at startup).
 
 ### 1.3 Outbound requests made by the browser
 

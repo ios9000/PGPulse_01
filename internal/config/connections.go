@@ -1,9 +1,11 @@
 package config
 
 import (
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/url"
+	"slices"
 	"strings"
 
 	"github.com/ios9000/PGPulse_01/internal/connprofile"
@@ -15,42 +17,71 @@ func validateConnections(cfg *Config) error {
 	if err := connprofile.ValidateAll(cfg.ConnectionProfiles); err != nil {
 		return err
 	}
-	declared := make(map[string]bool, len(cfg.ConnectionProfiles))
+	profiles := make(map[string]connprofile.Profile, len(cfg.ConnectionProfiles))
 	for _, p := range cfg.ConnectionProfiles {
-		declared[p.Name] = true
+		profiles[p.Name] = p
 	}
-
 	for _, inst := range cfg.Instances {
-		if err := validateEndpoint("patroni_url", inst.PatroniURL, "patroni_profile", inst.PatroniProfile, declared); err != nil {
+		if err := validateInstanceConnections(inst, profiles); err != nil {
 			return fmt.Errorf("instance %q: %w", inst.ID, err)
-		}
-		if inst.PatroniProfile != "" && (inst.PatroniConfig != "" || inst.PatroniCtlPath != "") {
-			return fmt.Errorf("instance %q: patroni_profile cannot be combined with patroni_config or patroni_ctl_path: "+
-				"falling back to patronictl would hide a failed TLS connection", inst.ID)
 		}
 	}
 	return nil
 }
 
-// validateEndpoint checks one address and the profile it is used with.
-func validateEndpoint(urlKey, rawURL, profileKey, profile string, declared map[string]bool) error {
-	// The address is logged when a connection fails, so it must not carry a
+func validateInstanceConnections(inst InstanceConfig, profiles map[string]connprofile.Profile) error {
+	var patroniURLs []string
+	if inst.PatroniURL != "" {
+		patroniURLs = []string{inst.PatroniURL}
+	}
+	if err := validateEndpoints("patroni_url", patroniURLs, "patroni_profile", inst.PatroniProfile, profiles); err != nil {
+		return err
+	}
+	if inst.PatroniProfile != "" {
+		if inst.PatroniConfig != "" || inst.PatroniCtlPath != "" {
+			return errors.New("patroni_profile cannot be combined with patroni_config or patroni_ctl_path: " +
+				"falling back to patronictl would hide a failed TLS connection")
+		}
+		if profiles[inst.PatroniProfile].Username != "" {
+			return fmt.Errorf("patroni_profile %q has a username, which only etcd uses: PGPulse only reads from Patroni "+
+				"and needs no password; use a profile without it", inst.PatroniProfile)
+		}
+	}
+
+	if err := validateEndpoints("etcd_endpoints", inst.ETCDEndpoints, "etcd_profile", inst.ETCDProfile, profiles); err != nil {
+		return err
+	}
+	if inst.ETCDProfile != "" && inst.ETCDCtlPath != "" {
+		return errors.New("etcd_profile cannot be combined with etcd_ctl_path: " +
+			"falling back to etcdctl would hide a failed TLS connection")
+	}
+	return nil
+}
+
+// validateEndpoints checks the addresses of one setting and the profile they
+// are used with.
+func validateEndpoints(urlKey string, urls []string, profileKey, profile string, profiles map[string]connprofile.Profile) error {
+	// Addresses are logged when a connection fails, so they must not carry a
 	// password. "@" is what introduces one, also in an address that is written
 	// without a scheme or cannot be parsed.
-	if strings.Contains(rawURL, "@") {
-		return fmt.Errorf("%s must not contain a user name or password", urlKey)
+	for _, rawURL := range urls {
+		if strings.Contains(rawURL, "@") {
+			return fmt.Errorf("%s must not contain a user name or password", urlKey)
+		}
 	}
 	if profile == "" {
 		return nil
 	}
-	if !declared[profile] {
+	if _, ok := profiles[profile]; !ok {
 		return fmt.Errorf("%s %q is not declared in connection_profiles", profileKey, profile)
 	}
-	if rawURL == "" {
+	if len(urls) == 0 {
 		return fmt.Errorf("%s is set but %s is not", profileKey, urlKey)
 	}
-	if u, err := url.Parse(rawURL); err != nil || u.Scheme != "https" || u.Host == "" {
-		return fmt.Errorf("%s must start with https:// because %s is set", urlKey, profileKey)
+	for _, rawURL := range urls {
+		if u, err := url.Parse(rawURL); err != nil || u.Scheme != "https" || u.Host == "" {
+			return fmt.Errorf("%s must start with https:// because %s is set", urlKey, profileKey)
+		}
 	}
 	return nil
 }
@@ -66,6 +97,9 @@ func WarnPlainHTTPEndpoints(logger *slog.Logger, cfg Config) bool {
 		}
 		if isRemotePlainHTTP(inst.PatroniURL) {
 			found = append(found, inst.ID+": patroni_url")
+		}
+		if slices.ContainsFunc(inst.ETCDEndpoints, isRemotePlainHTTP) {
+			found = append(found, inst.ID+": etcd_endpoints")
 		}
 	}
 	if len(found) == 0 {

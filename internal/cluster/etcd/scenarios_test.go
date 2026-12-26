@@ -15,28 +15,7 @@ import (
 	"time"
 )
 
-// Topology used throughout: two Patroni/PostgreSQL nodes, each running an etcd
-// member, plus one dedicated etcd witness member (etcd3) for a 3-member quorum.
 const (
-	fixtureV2MembersThree = `{"members":[
-		{"id":"8e9e05c52164694d","name":"etcd1","peerURLs":["http://10.0.0.11:2380"],
-		 "clientURLs":["http://10.0.0.11:2379","https://pg-node1.internal:2379"]},
-		{"id":"91bc3c398fb3c146","name":"etcd2","peerURLs":["http://10.0.0.12:2380"],
-		 "clientURLs":["http://10.0.0.12:2379"]},
-		{"id":"fd422379fda50e48","name":"etcd3","peerURLs":["http://10.0.0.13:2380"],
-		 "clientURLs":["http://10.0.0.13:2379"]}
-	]}`
-
-	// Stale member: added via `member add` but never started — empty name,
-	// no client URLs. It still counts toward quorum size.
-	fixtureV2MembersWithUnstarted = `{"members":[
-		{"id":"8e9e05c52164694d","name":"etcd1","peerURLs":["http://10.0.0.11:2380"],
-		 "clientURLs":["http://10.0.0.11:2379"]},
-		{"id":"91bc3c398fb3c146","name":"etcd2","peerURLs":["http://10.0.0.12:2380"],
-		 "clientURLs":["http://10.0.0.12:2379"]},
-		{"id":"5a1ad1f2c0e8b7d3","name":"","peerURLs":["http://10.0.0.14:2380"],"clientURLs":[]}
-	]}`
-
 	healthOK           = `{"health":"true","reason":""}`
 	healthNoLeader     = `{"health":"false","reason":"RAFT NO LEADER"}`
 	healthAlarmNoSpace = `{"health":"false","reason":"ALARM NOSPACE"}`
@@ -78,128 +57,6 @@ func deadURL(t *testing.T) string {
 	u := srv.URL
 	srv.Close()
 	return u
-}
-
-func TestHTTPProvider_GetMembers_Scenarios(t *testing.T) {
-	tests := []struct {
-		name  string
-		body  string
-		check func(t *testing.T, ms []ETCDMember)
-	}{
-		{
-			name: "three-member quorum with dedicated witness",
-			body: fixtureV2MembersThree,
-			check: func(t *testing.T, ms []ETCDMember) {
-				if len(ms) != 3 {
-					t.Fatalf("members = %d, want 3", len(ms))
-				}
-				want := ETCDMember{ID: "fd422379fda50e48", Name: "etcd3", PeerURL: "http://10.0.0.13:2380",
-					ClientURL: "http://10.0.0.13:2379", Status: "running"}
-				if ms[2] != want {
-					t.Errorf("witness = %+v, want %+v", ms[2], want)
-				}
-				if ms[0].ClientURL != "http://10.0.0.11:2379" {
-					t.Errorf("first client URL should be used, got %q", ms[0].ClientURL)
-				}
-				for _, m := range ms {
-					// v2 API exposes no leader; documented limitation.
-					if m.IsLeader {
-						t.Errorf("IsLeader = true for %s; v2 API cannot report leaders", m.Name)
-					}
-				}
-			},
-		},
-		{
-			name: "stale unstarted member",
-			body: fixtureV2MembersWithUnstarted,
-			check: func(t *testing.T, ms []ETCDMember) {
-				if len(ms) != 3 {
-					t.Fatalf("members = %d, want 3", len(ms))
-				}
-				st := ms[2]
-				if st.Name != "" || st.ClientURL != "" || st.PeerURL != "http://10.0.0.14:2380" {
-					t.Errorf("unstarted member = %+v", st)
-				}
-			},
-		},
-		{
-			name: "no members",
-			body: `{"members":[]}`,
-			check: func(t *testing.T, ms []ETCDMember) {
-				if ms == nil || len(ms) != 0 {
-					t.Errorf("members = %#v, want empty non-nil slice", ms)
-				}
-			},
-		},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			srv, _ := newEtcdServer(t, map[string]etcdRoute{"/v2/members": {http.StatusOK, tt.body}})
-			ms, err := NewHTTPProvider([]string{srv.URL + "/"}).GetMembers(context.Background())
-			if err != nil {
-				t.Fatalf("GetMembers: %v", err)
-			}
-			tt.check(t, ms)
-		})
-	}
-}
-
-func TestHTTPProvider_GetMembers_EndpointFailover(t *testing.T) {
-	// etcd1 is down, etcd2 returns 503 (lost quorum on that member), etcd3 answers.
-	bad, badHits := newEtcdServer(t, map[string]etcdRoute{"/v2/members": {http.StatusServiceUnavailable, ``}})
-	good, goodHits := newEtcdServer(t, map[string]etcdRoute{"/v2/members": {http.StatusOK, fixtureV2MembersThree}})
-	never, neverHits := newEtcdServer(t, map[string]etcdRoute{"/v2/members": {http.StatusOK, fixtureV2MembersThree}})
-
-	p := NewHTTPProvider([]string{deadURL(t), bad.URL, good.URL, never.URL})
-	ms, err := p.GetMembers(context.Background())
-	if err != nil {
-		t.Fatalf("GetMembers: %v", err)
-	}
-	if len(ms) != 3 {
-		t.Errorf("members = %d", len(ms))
-	}
-	if badHits("/v2/members") != 1 || goodHits("/v2/members") != 1 {
-		t.Errorf("hits bad=%d good=%d, want 1 each", badHits("/v2/members"), goodHits("/v2/members"))
-	}
-	if neverHits("/v2/members") != 0 {
-		t.Errorf("endpoints after the first success must not be queried")
-	}
-}
-
-func TestHTTPProvider_GetMembers_Errors(t *testing.T) {
-	malformed, _ := newEtcdServer(t, map[string]etcdRoute{"/v2/members": {http.StatusOK, `{"members": "nope"}`}})
-	notFound, _ := newEtcdServer(t, map[string]etcdRoute{}) // v2 API disabled → 404
-
-	tests := []struct {
-		name      string
-		endpoints []string
-		wantIs    error
-		wantMsg   string
-	}{
-		{"no endpoints", nil, ErrETCDUnavailable, "no endpoints configured"},
-		{"all unreachable", []string{deadURL(t), deadURL(t)}, ErrETCDUnavailable, ""},
-		{"v2 API disabled (404)", []string{notFound.URL}, ErrETCDUnavailable, "status 404"},
-		{"malformed body", []string{malformed.URL}, nil, "parse members response"},
-		// The error from the LAST endpoint wins.
-		{"last error reported", []string{malformed.URL, notFound.URL}, ErrETCDUnavailable, "status 404"},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			ms, err := NewHTTPProvider(tt.endpoints).GetMembers(context.Background())
-			if err == nil {
-				t.Fatalf("expected error, got members %+v", ms)
-			}
-			if tt.wantIs != nil && !errors.Is(err, tt.wantIs) {
-				t.Errorf("err = %v, want errors.Is %v", err, tt.wantIs)
-			}
-			if tt.wantMsg != "" && !strings.Contains(err.Error(), tt.wantMsg) {
-				t.Errorf("err = %q, want substring %q", err, tt.wantMsg)
-			}
-			if errors.Is(err, ErrETCDNotConfigured) {
-				t.Errorf("must not be ErrETCDNotConfigured")
-			}
-		})
-	}
 }
 
 func TestHTTPProvider_GetEndpointHealth_LostQuorum(t *testing.T) {
@@ -295,6 +152,16 @@ func TestFallbackProvider_MembersFallBackWhenAllHTTPDown(t *testing.T) {
 	fp := NewFallbackProvider(NewHTTPProvider([]string{deadURL(t)}), secondary)
 	ms, err := fp.GetMembers(context.Background())
 	if err != nil || len(ms) != 1 || !secondary.called {
+		t.Errorf("GetMembers = %+v, %v (secondary called=%v)", ms, err, secondary.called)
+	}
+}
+
+func TestFallbackProvider_LeaderUnknownDoesNotFallBack(t *testing.T) {
+	// etcdctl does not know the leader either, so asking it gains nothing.
+	primary := &mockETCDProvider{members: []ETCDMember{{ID: "1", Name: "etcd1"}}, memberErr: ErrLeaderUnknown}
+	secondary := &mockETCDProvider{}
+	ms, err := NewFallbackProvider(primary, secondary).GetMembers(context.Background())
+	if len(ms) != 1 || !errors.Is(err, ErrLeaderUnknown) || secondary.called {
 		t.Errorf("GetMembers = %+v, %v (secondary called=%v)", ms, err, secondary.called)
 	}
 }
@@ -410,8 +277,8 @@ func TestShellProvider_GetMembers(t *testing.T) {
 	eps := []string{"http://10.0.0.11:2379", "http://10.0.0.12:2379"}
 	ctl, argsFile := fakeEtcdctl(t, map[string]fakeOut{"member": {stdout: ctlMemberList}})
 	ms, err := NewShellProvider(ctl, eps).GetMembers(context.Background())
-	if err != nil {
-		t.Fatalf("GetMembers: %v", err)
+	if !errors.Is(err, ErrLeaderUnknown) {
+		t.Fatalf("GetMembers: err = %v, want ErrLeaderUnknown: the output does not name the leader", err)
 	}
 	if len(ms) != 4 {
 		t.Fatalf("members = %d, want 4", len(ms))

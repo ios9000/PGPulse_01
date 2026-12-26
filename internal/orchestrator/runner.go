@@ -33,8 +33,8 @@ type instanceRunner struct {
 	profiles        *connprofile.Registry
 }
 
-// patroniTimeout bounds one request to Patroni's REST API.
-const patroniTimeout = 5 * time.Second
+// haTimeout bounds one request to Patroni or etcd.
+const haTimeout = 5 * time.Second
 
 // connect opens a connection pool to the instance, detects the PG version, and stores both.
 func (r *instanceRunner) connect(ctx context.Context) error {
@@ -124,10 +124,7 @@ func (r *instanceRunner) buildCollectors() {
 
 	clusterCollector := collector.NewClusterCollector(id,
 		r.patroniProvider(),
-		etcd.NewProvider(etcd.ETCDConfig{
-			Endpoints: r.cfg.ETCDEndpoints,
-			CtlPath:   r.cfg.ETCDCtlPath,
-		}),
+		r.etcdProvider(),
 		r.logger,
 	)
 
@@ -166,7 +163,7 @@ func (r *instanceRunner) patroniProvider() patroni.PatroniProvider {
 		PatroniCtlPath: r.cfg.PatroniCtlPath,
 	}
 	if r.cfg.PatroniProfile != "" {
-		client, err := r.profiles.HTTPClient(r.cfg.PatroniProfile, patroniTimeout)
+		client, err := r.profiles.HTTPClient(r.cfg.PatroniProfile, haTimeout)
 		if err != nil {
 			r.logger.Error("no Patroni metrics for this instance", "instance", r.cfg.ID, "err", err)
 			return &patroni.NoOpProvider{}
@@ -174,6 +171,25 @@ func (r *instanceRunner) patroniProvider() patroni.PatroniProvider {
 		cfg.HTTPClient = client
 	}
 	return patroni.NewProvider(cfg)
+}
+
+// etcdProvider builds the etcd client of the instance. As with Patroni, a
+// profile that cannot be used is never replaced by a connection without it.
+func (r *instanceRunner) etcdProvider() etcd.ETCDProvider {
+	cfg := etcd.ETCDConfig{
+		Endpoints: r.cfg.ETCDEndpoints,
+		CtlPath:   r.cfg.ETCDCtlPath,
+	}
+	if r.cfg.ETCDProfile != "" {
+		client, err := r.profiles.HTTPClient(r.cfg.ETCDProfile, haTimeout)
+		if err != nil {
+			r.logger.Error("no etcd metrics for this instance", "instance", r.cfg.ID, "err", err)
+			return &etcd.NoOpProvider{}
+		}
+		cfg.HTTPClient = client
+		cfg.Login = r.profiles.Login(r.cfg.ETCDProfile)
+	}
+	return etcd.NewProvider(cfg)
 }
 
 // start launches one goroutine per interval group and one for the per-DB runner.

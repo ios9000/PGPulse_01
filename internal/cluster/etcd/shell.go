@@ -32,6 +32,8 @@ type etcdCtlMemberListResponse struct {
 }
 
 // GetMembers runs `etcdctl member list --write-out=json` and parses the output.
+// The output does not name the leader, so the error is always ErrLeaderUnknown
+// when the members could be read.
 func (s *ShellProvider) GetMembers(ctx context.Context) ([]ETCDMember, error) {
 	args := []string{"member", "list", "--write-out=json"}
 	out, err := s.run(ctx, args...)
@@ -59,12 +61,11 @@ func (s *ShellProvider) GetMembers(ctx context.Context) ([]ETCDMember, error) {
 			Name:      m.Name,
 			PeerURL:   peerURL,
 			ClientURL: clientURL,
-			IsLeader:  false,
 			Status:    "running",
 		}
 	}
 
-	return members, nil
+	return members, fmt.Errorf("%w: etcdctl member list does not say who leads", ErrLeaderUnknown)
 }
 
 // etcdCtlEndpointHealth matches one entry from `etcdctl endpoint health --write-out=json`.
