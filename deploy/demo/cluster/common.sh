@@ -8,6 +8,8 @@ CONF_FILE="$STATE_DIR/cluster.conf"
 SECRETS_DIR="$STATE_DIR/secrets"
 RENDER_DIR="$STATE_DIR/render"
 NODES=(mon-01 pg-01 pg-02)
+PASSWORDS=(PG_SUPERUSER_PASS PG_REPL_PASS PATRONI_REST_PASS ETCD_ROOT_PASS ETCD_PATRONI_PASS ETCD_PGPULSE_PASS
+	APP_PASS MONITOR_PASS HAPROXY_STATS_PASS)
 
 die()  { printf 'ERROR: %s\n' "$*" >&2; exit 1; }
 info() { printf '==> %s\n' "$*"; }
@@ -39,7 +41,7 @@ load_conf() {
 	done
 	[[ "$CLUSTER_NAME" =~ ^[a-z0-9][a-z0-9-]{1,30}$ ]] || die "CLUSTER_NAME must be lowercase letters, digits and dashes"
 	[[ "$ADMIN_USER" =~ ^[a-z_][a-z0-9_-]{0,30}$ ]] || die "ADMIN_USER is not a valid user name"
-	case "$ADMIN_USER" in root|postgres|etcd|haproxy|proxy|syslog|pgbouncer) die "ADMIN_USER must not be a service account or root";; esac
+	case "$ADMIN_USER" in root|postgres|etcd|haproxy|proxy|syslog|pgbouncer|pgpulse) die "ADMIN_USER must not be a service account or root";; esac
 	[[ "$PG_VERSION" =~ ^1[4-8]$ ]] || die "PG_VERSION must be 14 to 18"
 	for v in PG01_IP PG02_IP MON_IP; do is_ipv4 "${!v}" || die "$v is not an IPv4 address"; done
 	[ "$PG01_IP" != "$PG02_IP" ] && [ "$PG01_IP" != "$MON_IP" ] && [ "$PG02_IP" != "$MON_IP" ] || die "the three private addresses must differ"

@@ -28,14 +28,14 @@ join_by() { local sep="$1"; shift; local out="" x; for x in "$@"; do out+="${out
 
 load_secrets() {
 	local f
-	for f in ca.crt ca.key passwords.conf mon-01.crt mon-01.key pg-01.crt pg-01.key pg-02.crt pg-02.key; do
+	for f in ca.crt ca.key passwords.conf mon-01.crt mon-01.key pg-01.crt pg-01.key pg-02.crt pg-02.key pgpulse.crt pgpulse.key; do
 		[ -s "$SECRETS_DIR/$f" ] || die "missing $SECRETS_DIR/$f (run pki.sh first)"
 	done
 	# shellcheck disable=SC1091
 	. "$SECRETS_DIR/passwords.conf"
 	local v
-	for v in PG_SUPERUSER_PASS PG_REPL_PASS PATRONI_REST_PASS ETCD_ROOT_PASS ETCD_PATRONI_PASS APP_PASS MONITOR_PASS HAPROXY_STATS_PASS; do
-		[[ "${!v:-}" =~ ^[0-9a-f]{32,}$ ]] || die "$v in passwords.conf is missing or not a generated value"
+	for v in "${PASSWORDS[@]}"; do
+		[[ "${!v:-}" =~ ^[0-9a-f]{32,}$ ]] || die "$v in passwords.conf is missing or not a generated value (run pki.sh)"
 	done
 }
 
@@ -66,8 +66,10 @@ render_node() {
 	if [ "$node" = mon-01 ]; then
 		SSH_TCP_FORWARDING=yes   # the bastion forwards SSH and the UI tunnels
 		printf 'ROLE=mon\n' >>"$out/node.conf"
-		printf 'ETCD_ROOT_PASS=%q\nETCD_PATRONI_PASS=%q\nAPP_PASS=%q\nMONITOR_PASS=%q\n' \
-			"$ETCD_ROOT_PASS" "$ETCD_PATRONI_PASS" "$APP_PASS" "$MONITOR_PASS" >"$out/secrets.conf"
+		printf 'ETCD_ROOT_PASS=%q\nETCD_PATRONI_PASS=%q\nETCD_PGPULSE_PASS=%q\nAPP_PASS=%q\nMONITOR_PASS=%q\n' \
+			"$ETCD_ROOT_PASS" "$ETCD_PATRONI_PASS" "$ETCD_PGPULSE_PASS" "$APP_PASS" "$MONITOR_PASS" >"$out/secrets.conf"
+		cp "$SECRETS_DIR/pgpulse.crt" "$SECRETS_DIR/pgpulse.key" "$out/tls/"
+		render pgpulse-cluster.yml.tmpl "$out/files/pgpulse-cluster.yml"
 		render nftables.mon.conf.tmpl "$out/files/nftables.conf"
 		BOOTSTRAP_RULES=$'\t\tmeta skuid "_apt" tcp dport { 80, 443 } accept comment "BOOTSTRAP ONLY: apt before the proxy exists"'
 		render nftables.mon.conf.tmpl "$out/files/nftables.bootstrap.conf"
@@ -87,11 +89,14 @@ render_node() {
 		render patroni.service.tmpl "$out/files/patroni.service"
 		render pgbouncer.ini.tmpl "$out/files/pgbouncer.ini"
 		render pgbouncer.userlist.tmpl "$out/files/userlist.txt"
+		render pgpulse-agent.yml.tmpl "$out/files/pgpulse-agent.yml"
+		render pgpulse-agent.service.tmpl "$out/files/pgpulse-agent.service"
 		render rsyslog.forward.conf.tmpl "$out/files/rsyslog.conf"
 		render chrony.db.sources.tmpl "$out/files/chrony.sources"
 	fi
 	render sshd.conf.tmpl "$out/files/sshd.conf"
 	render etcd.default.tmpl "$out/files/etcd.default"
+	render etcd.service.tmpl "$out/files/etcd.service"
 }
 
 render_all() {
@@ -104,6 +109,23 @@ render_all() {
 	DNS_ELEMENTS="$(join_by ', ' $DNS_SERVERS)"
 	local node
 	for node in "${NODES[@]}"; do render_node "$node"; done
+}
+
+# The agent runs on the database nodes. It is built from this checkout; set
+# PGPULSE_AGENT_BIN to ship a binary that was built elsewhere.
+add_agent() {
+	local bin="$RENDER_DIR/pgpulse-agent" version node
+	if [ -n "${PGPULSE_AGENT_BIN:-}" ]; then
+		cp "$PGPULSE_AGENT_BIN" "$bin"
+	else
+		command -v go >/dev/null || die "go is not installed; install it or set PGPULSE_AGENT_BIN to a pgpulse-agent for linux/amd64"
+		version="$(git -C "$HERE" describe --always --dirty)"
+		info "building pgpulse-agent $version"
+		(cd "$HERE/../../.." && CGO_ENABLED=0 GOOS=linux GOARCH=amd64 \
+			go build -trimpath -ldflags "-s -w -X main.Version=$version" -o "$bin" ./cmd/pgpulse-agent) || die "pgpulse-agent does not build"
+	fi
+	[[ "$(head -c 20 "$bin" | od -An -v -tx1 | tr -d ' \n')" =~ ^7f454c4602.{26}3e00$ ]] || die "the agent binary is not for linux/amd64"
+	for node in pg-01 pg-02; do cp "$bin" "$RENDER_DIR/$node/pgpulse-agent"; done
 }
 
 exposure_files() {
@@ -140,7 +162,9 @@ ssh_node() {
 	if [ "$node" = mon-01 ]; then
 		ssh "${SSH_OPTS[@]}" "${tty[@]}" "$ADMIN_USER@$MON_SSH_HOST" "$@"
 	else
-		ssh "${SSH_OPTS[@]}" "${tty[@]}" -J "$ADMIN_USER@$MON_SSH_HOST" "$ADMIN_USER@$(node_ip "$node")" "$@"
+		# Not -J: ssh does not hand -i on to the jump host, so PGCLUSTER_SSH_KEY would not work there.
+		local jump; jump="ssh $(printf '%q ' "${SSH_OPTS[@]}")-W %h:%p $ADMIN_USER@$MON_SSH_HOST"
+		ssh "${SSH_OPTS[@]}" "${tty[@]}" -o ProxyCommand="$jump" "$ADMIN_USER@$(node_ip "$node")" "$@"
 	fi
 }
 
@@ -162,25 +186,27 @@ deploy_all() {
 	local node
 	render_all
 	require_approval "${APPROVE:-}"
+	add_agent
 
 	ship mon-01
-	for s in ssh "firewall bootstrap" packages tls proxy time logs "firewall final"; do step mon-01 "$s"; done
+	for s in ssh "firewall bootstrap" packages tls proxy etcd-install time logs "firewall final"; do step mon-01 "$s"; done
 	for node in pg-01 pg-02; do
 		ship "$node"
-		for s in ssh "firewall final" packages tls time logs; do step "$node" "$s"; done
+		for s in ssh "firewall final" packages tls etcd-install time logs; do step "$node" "$s"; done
 	done
 
 	for node in "${NODES[@]}"; do step "$node" etcd; done
 	step mon-01 etcd-wait
 	step mon-01 etcd-auth
 
-	step pg-01 patroni
-	step pg-01 "patroni-wait primary"
-	step pg-02 patroni
-	step pg-02 "patroni-wait replica"
-	step pg-01 pg-roles
+	# On the first run pg-01 becomes the primary. On a later run either node may be it, and
+	# restarting Patroni on the primary hands over to the other node, so one node at a time.
+	for node in pg-01 pg-02; do step "$node" patroni; step "$node" patroni-wait; done
+	for node in pg-01 pg-02; do step "$node" pg-roles; done
 	for node in pg-01 pg-02; do step "$node" pgbouncer; done
 	step mon-01 haproxy
+	for node in pg-01 pg-02; do step "$node" agent; done
+	step mon-01 pgpulse
 	verify_all
 }
 

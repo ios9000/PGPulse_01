@@ -1,3 +1,25 @@
+## [M17 hardened clients 4] — 2026-12-26 — the cluster kit is ready for PGPulse
+
+Last of four parts of `docs/specs/hardened-clients.md`. It changes the setup kit in `deploy/demo/cluster/` only, no PGPulse code.
+
+### Added
+- **Port 9187 on the database nodes is open to `mon-01`**, for the new agents there. The approval code of the firewall rules changes with it.
+- `pgpulse-agent` on both database nodes, with TLS. It answers only PGPulse's client certificate and refuses those of the cluster nodes. `deploy.sh all` builds it from the checkout, so the workstation needs Go or a ready binary in `PGPULSE_AGENT_BIN`.
+- A client certificate for PGPulse (client use only, no common name) and an etcd user `pgpulse` without a role. `mon-01` gets both, together with the connection settings to copy into the server's config file.
+- The verification also tests the agents, everything PGPulse may and may not do with its own files, and that etcd refuses an alarm request without a login.
+- The audit lists programs installed outside the package manager.
+
+### Changed
+- etcd 3.5.37 from the project's GitHub release replaces Ubuntu's 3.4.30, which is open to CVE-2026-33413. It is installed only if it matches the pinned checksum, and runs with its own system user and systemd unit. etcd 3.5 is maintained until July 2027.
+- The kit is for amd64 machines only.
+- `pki.sh` creates only what is missing, so an existing secrets directory gets the new certificate and password without a rotation.
+
+### Fixed
+- A second `deploy.sh all` waited for `pg-01` to be the primary and failed when it was not.
+- `PGCLUSTER_SSH_KEY` was not used for the hop through the bastion, so the database nodes could not be reached with it.
+
+---
+
 ## [M17 hardened clients 3] — 2026-12-26 — pgpulse-agent needs TLS and client authentication
 
 Third of four parts of `docs/specs/hardened-clients.md`.
