@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
-# Generate the cluster's certificate authority, one certificate per node and
-# all passwords. Runs on the operator's workstation. Everything is written to
-# ~/.pgpulse-cluster/secrets (or $PGCLUSTER_HOME/secrets), never to the repository.
+# Generate the cluster's certificate authority, one certificate per node, a
+# client certificate for PGPulse and all passwords. Runs on the operator's
+# workstation. Everything is written to ~/.pgpulse-cluster/secrets (or
+# $PGCLUSTER_HOME/secrets), never to the repository.
 #
 # Usage: pki.sh            create what is missing, keep what exists
 #        pki.sh --rotate   move the old secrets aside and create new ones
@@ -45,13 +46,23 @@ for node in "${NODES[@]}"; do
 	openssl verify -CAfile ca.crt "$node.crt" >/dev/null || die "certificate for $node does not verify"
 done
 
-if [ ! -f passwords.conf ]; then
-	info "creating passwords"
-	{
-		for name in PG_SUPERUSER_PASS PG_REPL_PASS PATRONI_REST_PASS ETCD_ROOT_PASS ETCD_PATRONI_PASS APP_PASS MONITOR_PASS HAPROXY_STATS_PASS; do
-			printf '%s="%s"\n' "$name" "$(openssl rand -hex 24)"
-		done
-	} >passwords.conf
+if [ ! -f pgpulse.crt ]; then
+	info "creating the client certificate for PGPulse"
+	openssl ecparam -name prime256v1 -genkey -noout -out pgpulse.key
+	# Client use only, so it cannot pose as a server, and no CN for the reason above.
+	openssl req -new -key pgpulse.key -subj "/O=$CLUSTER_NAME/OU=pgpulse" -out pgpulse.csr
+	printf 'basicConstraints=CA:FALSE\nkeyUsage=critical,digitalSignature\nextendedKeyUsage=clientAuth\nsubjectAltName=DNS:pgpulse\n' >pgpulse.ext
+	openssl x509 -req -in pgpulse.csr -CA ca.crt -CAkey ca.key -CAcreateserial -sha256 -days 397 \
+		-extfile pgpulse.ext -out pgpulse.crt 2>/dev/null
+	rm -f pgpulse.csr pgpulse.ext
+	openssl verify -CAfile ca.crt -purpose sslclient pgpulse.crt >/dev/null || die "the certificate for PGPulse does not verify"
 fi
+
+touch passwords.conf
+for name in "${PASSWORDS[@]}"; do
+	grep -q "^$name=" passwords.conf && continue
+	info "creating $name"
+	printf '%s="%s"\n' "$name" "$(openssl rand -hex 24)" >>passwords.conf
+done
 chmod 600 ./*.key passwords.conf
 info "secrets are in $SECRETS_DIR (keep this directory private and backed up)"

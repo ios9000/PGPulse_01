@@ -37,6 +37,14 @@ for f in "$T"/nftables.*.conf.tmpl; do
 done
 must_have "$T/nftables.mon.conf.tmpl" 'ip saddr \{ @@ADMIN_ELEMENTS@@ \} tcp dport 22 accept' "SSH only from the admin allowlist"
 must_have "$T/nftables.db.conf.tmpl" 'ip saddr @@MON_IP@@ tcp dport 22 accept' "SSH only from the bastion"
+must_have "$T/nftables.db.conf.tmpl" 'ip saddr @@MON_IP@@ tcp dport 9187 accept' "agent port only from mon-01"
+if [ "$(grep -Ec '\b9187\b' "$T/nftables.db.conf.tmpl")" -eq 1 ]; then good "nftables.db.conf.tmpl: one rule for the agent port"
+else bad "nftables.db.conf.tmpl: more than one rule names the agent port 9187"; fi
+must_have "$T/pgpulse-agent.yml.tmpl" '^  tls_cert: ' "TLS"
+must_have "$T/pgpulse-agent.yml.tmpl" '^  client_ca_file: ' "client certificate required"
+must_have "$T/pgpulse-agent.yml.tmpl" '^  allowed_clients: \["pgpulse"\]$' "only PGPulse's certificate is accepted"
+must_have "$HERE/node.sh" '^ETCD_SHA256=[0-9a-f]{64}$' "the etcd download is pinned by checksum"
+must_have "$HERE/node.sh" '"https://github\.com/etcd-io/etcd/releases/download/' "etcd comes from the project's GitHub release"
 must_have "$T/etcd.default.tmpl" '^ETCD_CLIENT_CERT_AUTH=true$' "client certificates required"
 must_have "$T/etcd.default.tmpl" '^ETCD_PEER_CLIENT_CERT_AUTH=true$' "mutual TLS between peers"
 must_have "$T/etcd.default.tmpl" '^ETCD_ENABLE_V2=false$' "v2 API off"
@@ -61,7 +69,7 @@ must_have "$HERE/deploy.sh" 'files/squid\.conf' "the proxy allowlist is part of 
 
 # --- no secrets in the repository copy
 must_not "$HERE" 'BEGIN [A-Z ]*PRIVATE KEY' "no private key in the kit"
-literal="$(grep -Ern -i 'password|stats auth' "$T" | grep -v '@@' | grep -Ev 'password_encryption|PasswordAuthentication|PermitEmptyPasswords|# ' || true)"
+literal="$(grep -Ern -i 'password|stats auth' "$T" | grep -v '@@' | grep -Ev 'password_encryption|PasswordAuthentication|PermitEmptyPasswords|password_file: /|# ' || true)"
 if [ -z "$literal" ]; then good "credentials in templates are tokens only"; else bad "a template holds a literal credential instead of an @@TOKEN@@: $literal"; fi
 for f in cluster.conf passwords.conf; do
 	if [ -z "$(git -C "$HERE" ls-files "*$f" 2>/dev/null)" ]; then good "$f is not committed"; else bad "$f is committed"; fi
@@ -73,6 +81,15 @@ export PGCLUSTER_HOME="$tmp/state"; mkdir -p "$PGCLUSTER_HOME"
 cp "$HERE/cluster.conf.example" "$PGCLUSTER_HOME/cluster.conf"
 if "$HERE/pki.sh" >/dev/null && "$HERE/deploy.sh" render >/dev/null; then good "example configuration renders"; else bad "example configuration does not render"; fi
 if [ -n "$(grep -rl '@@' "$PGCLUSTER_HOME"/render/*/files || true)" ]; then bad "a rendered file still holds a token"; else good "no token left in rendered files"; fi
+for node in pg-01 pg-02; do
+	left="$(grep -rlF -e "$(sed -n 's/^ETCD_PGPULSE_PASS="\(.*\)"$/\1/p' "$PGCLUSTER_HOME/secrets/passwords.conf")" \
+		-e "$(sed -n 2p "$PGCLUSTER_HOME/secrets/pgpulse.key")" "$PGCLUSTER_HOME/render/$node" || true)"
+	if [ -z "$left" ]; then good "$node gets no PGPulse key or password"; else bad "$node holds a PGPulse secret: $left"; fi
+done
+crt="$(openssl x509 -in "$PGCLUSTER_HOME/secrets/pgpulse.crt" -noout -subject -ext extendedKeyUsage,subjectAltName)"
+if grep -q 'DNS:pgpulse$' <<<"$crt" && grep -q '^ *TLS Web Client Authentication$' <<<"$crt" && ! grep -q 'CN *=' <<<"$crt"; then
+	good "PGPulse's certificate is for client use only and has no CN"
+else bad "PGPulse's certificate is not client-only or has a CN: $crt"; fi
 if [ -n "$(grep -Erl '(^|[^0-9.])0\.0\.0\.0' "$PGCLUSTER_HOME"/render/*/files || true)" ]; then bad "a rendered config binds to all interfaces"; else good "rendered configs bind to the private address or loopback"; fi
 if "$HERE/deploy.sh" all >/dev/null 2>&1; then bad "deploy.sh all ran without an approval code"; else good "deploy.sh all refuses to run without an approval code"; fi
 sed -i 's#^ADMIN_CIDRS=.*#ADMIN_CIDRS="0.0.0.0/0"#' "$PGCLUSTER_HOME/cluster.conf"

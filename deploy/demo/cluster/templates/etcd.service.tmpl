@@ -1,0 +1,30 @@
+# etcd unit for @@NODE_NAME@@. Rendered by deploy.sh; the settings are in /etc/default/etcd.
+[Unit]
+Description=etcd (@@CLUSTER_NAME@@, @@NODE_NAME@@)
+Documentation=https://etcd.io/docs/v3.5/
+After=network-online.target nftables.service
+Wants=network-online.target
+Requires=nftables.service
+
+[Service]
+Type=notify
+User=etcd
+Group=etcd
+EnvironmentFile=/etc/default/etcd
+ExecStart=/usr/local/bin/etcd
+Restart=on-failure
+RestartSec=5
+LimitNOFILE=65536
+CapabilityBoundingSet=
+NoNewPrivileges=true
+PrivateDevices=true
+PrivateTmp=true
+ProtectHome=true
+ProtectSystem=strict
+ReadWritePaths=/var/lib/etcd
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
+RestrictSUIDSGID=true
+SystemCallArchitectures=native
+
+[Install]
+WantedBy=multi-user.target

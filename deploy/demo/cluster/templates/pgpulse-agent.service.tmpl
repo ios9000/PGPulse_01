@@ -1,0 +1,24 @@
+# pgpulse-agent unit for @@NODE_NAME@@. Rendered by deploy.sh.
+[Unit]
+Description=PGPulse agent (@@CLUSTER_NAME@@, @@NODE_NAME@@)
+After=network-online.target nftables.service
+Wants=network-online.target
+Requires=nftables.service
+
+[Service]
+Type=simple
+User=pgpulse
+Group=pgpulse
+ExecStart=/usr/local/bin/pgpulse-agent -config /etc/pgpulse/pgpulse-agent.yml
+Restart=on-failure
+RestartSec=5
+# No ProtectSystem, PrivateTmp or similar: they add mounts of their own, and the
+# agent would report those from /proc/mounts as disks of this host.
+CapabilityBoundingSet=
+NoNewPrivileges=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
+RestrictSUIDSGID=true
+SystemCallArchitectures=native
+
+[Install]
+WantedBy=multi-user.target

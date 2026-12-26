@@ -28,7 +28,7 @@ table inet pgcluster {
 		oif "lo" accept
 		ip daddr { @@PG01_IP@@, @@PG02_IP@@ } icmp type echo-request accept
 		udp sport 68 udp dport 67 accept comment "DHCP lease renewal"
-		ip daddr { @@PG01_IP@@, @@PG02_IP@@ } tcp dport { 22, 5432, 6432, 8008, 2379, 2380 } accept comment "bastion, HAProxy, health checks, etcd"
+		ip daddr { @@PG01_IP@@, @@PG02_IP@@ } tcp dport { 22, 5432, 6432, 8008, 9187, 2379, 2380 } accept comment "bastion, HAProxy, health checks, PGPulse, etcd"
 		ip daddr { @@DNS_ELEMENTS@@ } meta l4proto { tcp, udp } th dport 53 accept comment "DNS to the configured resolvers"
 		udp dport 123 accept comment "NTP upstream"
 		meta skuid "proxy" tcp dport { 80, 443 } accept comment "package proxy (squid, domain allowlist)"

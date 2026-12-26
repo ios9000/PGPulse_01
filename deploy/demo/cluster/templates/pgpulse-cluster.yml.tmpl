@@ -1,0 +1,32 @@
+# How a PGPulse server on mon-01 reads this cluster. Rendered by deploy.sh; installed as
+# /etc/pgpulse/pgpulse-cluster.yml. Copy both sections into the server's own config file.
+# The files named here are installed on mon-01, readable by the user "pgpulse" only.
+connection_profiles:
+  - name: cluster        # Patroni and the agents
+    ca_file: /etc/pgpulse/tls/ca.crt
+    cert_file: /etc/pgpulse/tls/pgpulse.crt
+    key_file: /etc/pgpulse/tls/pgpulse.key
+  - name: cluster-etcd   # etcd also asks for a login; this user may read no keys
+    ca_file: /etc/pgpulse/tls/ca.crt
+    cert_file: /etc/pgpulse/tls/pgpulse.crt
+    key_file: /etc/pgpulse/tls/pgpulse.key
+    username: pgpulse
+    password_file: /etc/pgpulse/secrets/etcd_password
+
+instances:
+  - id: pg-01
+    dsn: "host=@@PG01_IP@@ port=5432 dbname=postgres user=pgpulse_monitor sslmode=verify-full sslrootcert=/etc/pgpulse/tls/ca.crt passfile=/etc/pgpulse/secrets/pgpass"
+    agent_url: "https://@@PG01_IP@@:9187"
+    agent_profile: cluster
+    patroni_url: "https://@@PG01_IP@@:8008"
+    patroni_profile: cluster
+    etcd_endpoints: ["https://@@PG01_IP@@:2379", "https://@@PG02_IP@@:2379", "https://@@MON_IP@@:2379"]
+    etcd_profile: cluster-etcd
+  - id: pg-02
+    dsn: "host=@@PG02_IP@@ port=5432 dbname=postgres user=pgpulse_monitor sslmode=verify-full sslrootcert=/etc/pgpulse/tls/ca.crt passfile=/etc/pgpulse/secrets/pgpass"
+    agent_url: "https://@@PG02_IP@@:9187"
+    agent_profile: cluster
+    patroni_url: "https://@@PG02_IP@@:8008"
+    patroni_profile: cluster
+    etcd_endpoints: ["https://@@PG01_IP@@:2379", "https://@@PG02_IP@@:2379", "https://@@MON_IP@@:2379"]
+    etcd_profile: cluster-etcd

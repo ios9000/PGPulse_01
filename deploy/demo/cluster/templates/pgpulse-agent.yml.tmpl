@@ -1,0 +1,9 @@
+# pgpulse-agent on @@NODE_NAME@@. Rendered by deploy.sh; installed as /etc/pgpulse/pgpulse-agent.yml.
+# Only the holder of PGPulse's client certificate gets an answer. The node
+# certificates come from the same CA and are refused.
+agent:
+  listen_addr: "@@NODE_IP@@:9187"
+  tls_cert: /etc/pgcluster/tls-agent/node.crt
+  tls_key: /etc/pgcluster/tls-agent/node.key
+  client_ca_file: /etc/pgcluster/tls-agent/ca.crt
+  allowed_clients: ["pgpulse"]

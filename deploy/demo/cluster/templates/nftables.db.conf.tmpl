@@ -14,6 +14,7 @@ table inet pgcluster {
 		ip saddr @@MON_IP@@ tcp dport 22 accept comment "SSH from the bastion only"
 		ip saddr { @@PEER_IP@@, @@MON_IP@@ } tcp dport { 5432, 8008 } accept comment "PostgreSQL, Patroni REST"
 		ip saddr @@MON_IP@@ tcp dport 6432 accept comment "PgBouncer from HAProxy and PGPulse"
+		ip saddr @@MON_IP@@ tcp dport 9187 accept comment "pgpulse-agent from PGPulse"
 		ip saddr { @@PEER_IP@@, @@MON_IP@@ } tcp dport { 2379, 2380 } accept comment "etcd client and peer"
 		limit rate 10/minute log prefix "pgcluster-in-drop: "
 		counter drop
