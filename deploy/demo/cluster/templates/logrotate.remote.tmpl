@@ -1,7 +1,8 @@
 # Logs received from the database nodes on mon-01. Rendered by deploy.sh.
 # Checked every hour (see /etc/cron.hourly/pgcluster-logrotate) and daily.
 # Cap per sending host: a live file of up to 256 MB plus 8 compressed
-# rotations, about 1 GB at worst, so about 2 GB for both nodes on a 40 GB disk.
+# rotations: at worst (nothing compresses) about 2.3 GB per node, 4.5 GB for both,
+# on a 40 GB disk. A burst within one hour can exceed this until the next check.
 /var/log/remote/*/*.log {
 	su syslog adm
 	daily

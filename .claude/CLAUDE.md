@@ -14,6 +14,7 @@ If you're starting a new session on this project, read in this order:
    - `code-style.md` — Go conventions, commit format
    - `architecture.md` — module boundaries, concurrency model
    - `security.md` — SQL injection prevention, auth requirements
+   - `cloud-vm-security.md` — mandatory hardening for every cloud-hosted VM
    - `postgresql.md` — version gates, PG-specific conventions
    - `Chat_Transition_Process.md` — how context transfers between Claude.ai chats
    - `Save_Point_System.md` — how to create/restore project snapshots
@@ -199,6 +200,7 @@ type UserStore interface {
 - Commits in English: "feat: ...", "fix: ...", "docs: ...", "refactor: ..."
 - Do not change architecture without agreement (discuss in Claude.ai first)
 - No COPY TO PROGRAM — OS metrics via Go agent only
+- Cloud-hosted VMs: follow `.claude/rules/cloud-vm-security.md`; never change what is exposed without the owner's explicit approval
 - Monitoring user: pg_monitor role, never superuser
 - Test against PG 14, 15, 16, 17 using testcontainers-go
 - Design docs: always write full paths, never use "..." or abbreviations
