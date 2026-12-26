@@ -4,7 +4,7 @@ Last of four parts of `docs/specs/hardened-clients.md`. It changes the setup kit
 
 ### Added
 - **Port 9187 on the database nodes is open to `mon-01`**, for the new agents there. The approval code of the firewall rules changes with it.
-- `pgpulse-agent` on both database nodes, with TLS. It answers only PGPulse's client certificate and refuses those of the cluster nodes. `deploy.sh all` builds it from the checkout, so the workstation needs Go or a ready binary in `PGPULSE_AGENT_BIN`.
+- `pgpulse-agent` on both database nodes, with TLS. It answers only PGPulse's client certificate and refuses those of the cluster nodes. `deploy.sh all` builds it from the checkout, so the workstation needs Go, or a binary built elsewhere in `PGPULSE_AGENT_BIN` with its checksum in `PGPULSE_AGENT_BIN_SHA256`.
 - A client certificate for PGPulse (client use only, no common name) and an etcd user `pgpulse` without a role. `mon-01` gets both, together with the connection settings to copy into the server's config file.
 - The verification also tests the agents, everything PGPulse may and may not do with its own files, and that etcd refuses an alarm request without a login.
 - The audit lists programs installed outside the package manager.

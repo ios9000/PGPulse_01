@@ -477,8 +477,12 @@ verify_common() {
 	expect_fail "etcd refuses wrong credentials" env ETCDCTL_USER="patroni:wrong" etcdctl --cacert "$TLS/ca.crt" --cert "$TLS/node.crt" --key "$TLS/node.key" --endpoints="$ep" get /service/ --prefix --keys-only
 	if [ "$(http_code --cacert "$TLS/ca.crt" --cert "$TLS/node.crt" --key "$TLS/node.key" "$ep/v2/keys")" = 404 ]; then pass "etcd v2 API is off"; else fail "etcd v2 API answers"; fi
 	# Clearing an alarm that is not set changes nothing, so this is safe where it succeeds.
-	expect_code 400 "etcd refuses an alarm request without a login (CVE-2026-33413)" --cacert "$TLS/ca.crt" --cert "$TLS/node.crt" --key "$TLS/node.key" \
-		-d '{"action":"DEACTIVATE","memberID":"1","alarm":"NOSPACE"}' "$ep/v3/maintenance/alarm"
+	# etcd also answers 400 to a malformed request, so the reason has to be the missing login.
+	local reply
+	reply="$(curl -s --max-time 5 --cacert "$TLS/ca.crt" --cert "$TLS/node.crt" --key "$TLS/node.key" -w ' HTTP %{http_code}' \
+		-d '{"action":"DEACTIVATE","memberID":"1","alarm":"NOSPACE"}' "$ep/v3/maintenance/alarm" 2>/dev/null || true)"
+	if [[ "$reply" == *'"etcdserver: user name is empty"'*' HTTP 400' ]]; then pass "etcd refuses an alarm request without a login (CVE-2026-33413)"
+	else fail "etcd did not refuse an alarm request for the missing login (CVE-2026-33413): $reply"; fi
 	expect_ok "etcd accepts the Patroni role with certificate and password" env ETCDCTL_USER="patroni:$ETCD_PATRONI_PASS" etcdctl --cacert "$TLS/ca.crt" --cert "$TLS/node.crt" --key "$TLS/node.key" --endpoints="$ep" get /service/ --prefix --keys-only
 	expect_fail "etcd Patroni role cannot read outside /service/" env ETCDCTL_USER="patroni:$ETCD_PATRONI_PASS" etcdctl --cacert "$TLS/ca.crt" --cert "$TLS/node.crt" --key "$TLS/node.key" --endpoints="$ep" get /other
 }

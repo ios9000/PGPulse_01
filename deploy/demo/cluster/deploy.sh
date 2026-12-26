@@ -112,9 +112,15 @@ render_all() {
 }
 
 # The agent runs on the database nodes. It is built from this checkout; set
-# PGPULSE_AGENT_BIN to ship a binary that was built elsewhere.
+# PGPULSE_AGENT_BIN to ship a binary that was built elsewhere, and
+# PGPULSE_AGENT_BIN_SHA256 to ship it only if it has that checksum.
 add_agent() {
-	local bin="$RENDER_DIR/pgpulse-agent" version node
+	local bin="$RENDER_DIR/pgpulse-agent" want="${PGPULSE_AGENT_BIN_SHA256:-}" sum version node
+	want="${want,,}"   # PowerShell's Get-FileHash prints capitals
+	if [ -n "$want" ]; then
+		[ -n "${PGPULSE_AGENT_BIN:-}" ] || die "PGPULSE_AGENT_BIN_SHA256 is set without PGPULSE_AGENT_BIN"
+		[[ "$want" =~ ^[0-9a-f]{64}$ ]] || die "PGPULSE_AGENT_BIN_SHA256 is not a SHA-256 checksum (64 hexadecimal digits)"
+	fi
 	if [ -n "${PGPULSE_AGENT_BIN:-}" ]; then
 		cp "$PGPULSE_AGENT_BIN" "$bin"
 	else
@@ -125,6 +131,15 @@ add_agent() {
 			go build -trimpath -ldflags "-s -w -X main.Version=$version" -o "$bin" ./cmd/pgpulse-agent) || die "pgpulse-agent does not build"
 	fi
 	[[ "$(head -c 20 "$bin" | od -An -v -tx1 | tr -d ' \n')" =~ ^7f454c4602.{26}3e00$ ]] || die "the agent binary is not for linux/amd64"
+	sum="$(sha256sum <"$bin" | cut -d' ' -f1)"
+	if [ -n "$want" ]; then
+		[ "$sum" = "$want" ] || die "$PGPULSE_AGENT_BIN has the SHA-256 $sum, expected $want; nothing was sent to the nodes"
+		info "pgpulse-agent sha256 $sum (matches PGPULSE_AGENT_BIN_SHA256)"
+	elif [ -n "${PGPULSE_AGENT_BIN:-}" ]; then
+		info "pgpulse-agent sha256 $sum (not checked, PGPULSE_AGENT_BIN_SHA256 is not set)"
+	else
+		info "pgpulse-agent sha256 $sum"
+	fi
 	for node in pg-01 pg-02; do cp "$bin" "$RENDER_DIR/$node/pgpulse-agent"; done
 }
 

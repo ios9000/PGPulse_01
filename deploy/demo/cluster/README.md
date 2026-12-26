@@ -37,8 +37,8 @@ and connection settings are put on `mon-01` (see "Connect a PGPulse server").
    sudo. It must not be `root`, `postgres` or another service account.
 3. On your workstation: `bash`, `ssh`, `openssl`, `tar`, `sha256sum` (Git Bash on
    Windows has all of them) and Go, because `deploy.sh all` builds `pgpulse-agent`
-   from this checkout. Without Go, set `PGPULSE_AGENT_BIN` to an agent built for
-   linux/amd64.
+   from this checkout. Go is not needed if you build the agent on another machine
+   (see "Deploy").
 
 Check these before the first run on real VMs:
 
@@ -70,6 +70,24 @@ deploy/demo/cluster/deploy.sh check
 deploy/demo/cluster/deploy.sh exposure-plan     # read the firewall and SSH rules, note the code
 deploy/demo/cluster/deploy.sh all --approve <code>
 ```
+
+To keep Go off the workstation, build the agent on another machine from the same
+commit, copy it over and name it in the deploy:
+
+```bash
+# on the build machine
+CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags "-s -w -X main.Version=$(git describe --always --dirty)" -o pgpulse-agent ./cmd/pgpulse-agent
+sha256sum pgpulse-agent
+
+# on the workstation
+export PGPULSE_AGENT_BIN=~/Downloads/pgpulse-agent
+export PGPULSE_AGENT_BIN_SHA256=<checksum printed on the build machine>
+deploy/demo/cluster/deploy.sh all --approve <code>
+```
+
+`deploy.sh all` stops before it contacts any node if the checksum differs. It
+prints the checksum of the agent that it ships; `deploy.sh audit` shows the
+installed one.
 
 `deploy.sh all` ends with the verification. The cluster is ready only when it
 prints `verification passed on all three nodes`. Any `FAIL` line means: do not
