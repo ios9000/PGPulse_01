@@ -220,6 +220,10 @@ func validate(cfg *Config) error {
 		return fmt.Errorf("at least one instance must be configured")
 	}
 
+	if err := validateConnections(cfg); err != nil {
+		return err
+	}
+
 	for i := range cfg.Instances {
 		inst := &cfg.Instances[i]
 

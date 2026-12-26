@@ -28,15 +28,41 @@ func NewRESTProvider(baseURL string) *RESTProvider {
 type patroniClusterResponse struct {
 	Scope   string `json:"scope"`
 	Members []struct {
-		Name     string            `json:"name"`
-		Host     string            `json:"host"`
-		Port     int               `json:"port"`
-		Role     string            `json:"role"`
-		State    string            `json:"state"`
-		Timeline int              `json:"timeline"`
-		Lag      int64             `json:"lag"`
-		Tags     map[string]string `json:"tags,omitempty"`
+		Name     string     `json:"name"`
+		Host     string     `json:"host"`
+		Port     int        `json:"port"`
+		Role     string     `json:"role"`
+		State    string     `json:"state"`
+		Timeline int        `json:"timeline"`
+		Lag      int64      `json:"lag"`
+		Tags     memberTags `json:"tags,omitempty"`
 	} `json:"members"`
+}
+
+// memberTags decodes a member's tags. Patroni sends them as they stand in its
+// YAML file, so a value may be a boolean ("nofailover": true) or a number
+// ("failover_priority": 2) as well as a string. Every value is kept as text.
+type memberTags map[string]string
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (t *memberTags) UnmarshalJSON(data []byte) error {
+	var raw map[string]json.RawMessage
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return err
+	}
+	if raw == nil {
+		return nil
+	}
+	tags := make(memberTags, len(raw))
+	for name, value := range raw {
+		var text string
+		if err := json.Unmarshal(value, &text); err != nil {
+			text = string(value) // not a string: keep the JSON literal
+		}
+		tags[name] = text
+	}
+	*t = tags
+	return nil
 }
 
 // GetClusterState retrieves cluster state via GET /cluster.

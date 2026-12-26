@@ -11,6 +11,7 @@ import (
 
 	"github.com/ios9000/PGPulse_01/internal/collector"
 	"github.com/ios9000/PGPulse_01/internal/config"
+	"github.com/ios9000/PGPulse_01/internal/connprofile"
 	"github.com/ios9000/PGPulse_01/internal/storage"
 )
 
@@ -28,6 +29,7 @@ type Orchestrator struct {
 	dispatcher    AlertDispatcher
 	instanceStore storage.InstanceStore // nil when no DB store
 	api           apiConnSet            // API-side pools and connection limits
+	profiles      *connprofile.Registry // nil when no connection profiles are configured
 }
 
 // New creates an Orchestrator. Call Start to begin collection.
@@ -52,6 +54,12 @@ func New(cfg config.Config, store collector.MetricStore, logger *slog.Logger,
 	}
 }
 
+// SetConnectionProfiles sets the opened connection profiles that instances
+// refer to by name. Call it before Start.
+func (o *Orchestrator) SetConnectionProfiles(profiles *connprofile.Registry) {
+	o.profiles = profiles
+}
+
 // Start connects to all enabled instances and launches collection goroutines.
 // Returns an error if no instances could be connected.
 func (o *Orchestrator) Start(ctx context.Context) error {
@@ -71,6 +79,7 @@ func (o *Orchestrator) Start(ctx context.Context) error {
 			logger:         o.logger,
 			evaluator:      o.evaluator,
 			dispatcher:     o.dispatcher,
+			profiles:       o.profiles,
 		}
 
 		if err := r.connect(ctx); err != nil {
@@ -166,21 +175,7 @@ func (o *Orchestrator) reload(ctx context.Context) {
 			continue
 		}
 
-		maxConns := rec.MaxConns
-		if maxConns == 0 {
-			maxConns = 5
-		}
-
-		instCfg := config.InstanceConfig{
-			ID:       rec.ID,
-			Name:     rec.Name,
-			DSN:      rec.DSN,
-			MaxConns: maxConns,
-		}
-		// Set default intervals.
-		instCfg.Intervals.High = 10 * time.Second
-		instCfg.Intervals.Medium = 60 * time.Second
-		instCfg.Intervals.Low = 300 * time.Second
+		instCfg := o.configForRecord(rec)
 
 		r := &instanceRunner{
 			cfg:            instCfg,
@@ -189,6 +184,7 @@ func (o *Orchestrator) reload(ctx context.Context) {
 			logger:         o.logger,
 			evaluator:      o.evaluator,
 			dispatcher:     o.dispatcher,
+			profiles:       o.profiles,
 		}
 
 		if err := r.connect(ctx); err != nil {
@@ -202,6 +198,39 @@ func (o *Orchestrator) reload(ctx context.Context) {
 		o.runners[id] = r
 		o.logger.Info("hot-reload: started new instance", "id", id)
 	}
+}
+
+// configForRecord returns the configuration to run a stored instance with. The
+// record is authoritative for what it holds. An instance that is also in the
+// YAML file keeps the settings that only exist there (agent, Patroni, etcd,
+// intervals, database filters), so they are not lost when it is started here
+// because it was unreachable at startup, or was disabled and enabled again.
+func (o *Orchestrator) configForRecord(rec storage.InstanceRecord) config.InstanceConfig {
+	var instCfg config.InstanceConfig
+	for _, c := range o.cfg.Instances {
+		if c.ID == rec.ID {
+			instCfg = c
+			break
+		}
+	}
+
+	instCfg.ID = rec.ID
+	instCfg.Name = rec.Name
+	instCfg.DSN = rec.DSN
+	instCfg.MaxConns = rec.MaxConns
+	if instCfg.MaxConns == 0 {
+		instCfg.MaxConns = 5
+	}
+	if instCfg.Intervals.High == 0 {
+		instCfg.Intervals.High = 10 * time.Second
+	}
+	if instCfg.Intervals.Medium == 0 {
+		instCfg.Intervals.Medium = 60 * time.Second
+	}
+	if instCfg.Intervals.Low == 0 {
+		instCfg.Intervals.Low = 300 * time.Second
+	}
+	return instCfg
 }
 
 // ConnFor opens a dedicated connection to the monitored instance identified by

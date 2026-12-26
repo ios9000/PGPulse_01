@@ -48,7 +48,7 @@ Checked against `master` at `ff0c7ad`.
 | Cluster identity | None. There is no `clusters` table and no `cluster_id` anywhere. | `internal/storage/migrations/` |
 | Instance record | `instances(id, name, dsn, host, port, enabled, source, max_conns, created_at, updated_at)`. | `006_instances.sql`, `internal/storage/instances.go` |
 | HA settings | Per instance, in YAML only: `patroni_url`, `patroni_config`, `patroni_ctl_path`, `etcd_endpoints`, `etcd_ctl_path` on `InstanceConfig`. | `internal/config/config.go` |
-| HA settings are lost for stored instances | YAML instances are seeded into `instances` without the HA fields. An instance added through the API, or picked up by the hot reload, runs with a config built from the stored record only, so it has no Patroni, etcd or agent settings. | `cmd/pgpulse-server/main.go` (`seedInstancesFromConfig`), `internal/orchestrator/orchestrator.go` (`reload`) |
+| HA settings are lost for stored instances | YAML instances are seeded into `instances` without the HA fields. An instance added through the API runs with a config built from the stored record only, so it has no Patroni, etcd or agent settings. An instance that is also in the YAML file keeps them when the hot reload starts it (since 2026-12-26). | `cmd/pgpulse-server/main.go` (`seedInstancesFromConfig`), `internal/orchestrator/orchestrator.go` (`configForRecord`) |
 | HA collection | `ClusterCollector` is appended to each instance's medium group. A three-member cluster configured on three instances is polled three times and stored under three `instance_id`s. | `internal/orchestrator/runner.go`, `internal/collector/cluster.go` |
 | HA metric keys | Eight keys under `cluster.patroni.` and `cluster.etcd.`, all written with an `instance_id`. | `internal/metrickey/catalog.go` |
 | Cluster name | `ClusterState.ClusterName` carries the Patroni scope. It is read and then dropped; nothing stores it. | `internal/cluster/patroni/rest.go`, `shell.go` |
@@ -86,8 +86,8 @@ CREATE TABLE IF NOT EXISTS clusters (
     kind         TEXT        NOT NULL CHECK (kind IN ('patroni', 'streaming')),
     source       TEXT        NOT NULL DEFAULT 'manual'
                  CHECK (source IN ('config', 'manual', 'discovered')),
-    patroni      JSONB       NOT NULL DEFAULT '{}',  -- {scope, urls[], config, ctl_path}
-    etcd         JSONB       NOT NULL DEFAULT '{}',  -- {endpoints[], ctl_path}
+    patroni      JSONB       NOT NULL DEFAULT '{}',  -- {scope, urls[], profile, config, ctl_path}
+    etcd         JSONB       NOT NULL DEFAULT '{}',  -- {endpoints[], profile, ctl_path}
     system_identifier TEXT,                          -- from pg_control_system(), see §6.2
     created_at   TIMESTAMPTZ NOT NULL DEFAULT now(),
     updated_at   TIMESTAMPTZ NOT NULL DEFAULT now()
@@ -169,6 +169,11 @@ Notes:
   They are validated on write (scheme `http` or `https`, host and port present,
   no user information in the URL) and may be set only with
   `instance_management`, the same trust level as an instance DSN.
+- `profile` is the name of an entry in `connection_profiles`
+  (`docs/specs/hardened-clients.md`). The files and secrets behind it stay in the
+  YAML file: the table and the API carry the name only. The rules of that spec
+  apply here too: a `profile` needs `https` addresses and excludes `config` and
+  `ctl_path`.
 
 **To verify in C1 on the conformance harness, with and without TimescaleDB:**
 `ALTER COLUMN instance_id DROP NOT NULL` and `ADD COLUMN cluster_id` on a
@@ -329,12 +334,13 @@ clusters:
     kind: patroni
     patroni:
       scope: orders                      # optional; when set it must match what Patroni reports
-      urls: ["http://db-01.dc1.example.internal:8008", "http://db-02.dc1.example.internal:8008"]
-      config: ""                         # optional path for the patronictl fallback
-      ctl_path: ""
+      urls: ["https://db-01.dc1.example.internal:8008", "https://db-02.dc1.example.internal:8008"]
+      profile: orders                    # entry in connection_profiles (CA, client certificate)
+      # config, ctl_path                 # patronictl fallback, only without a profile
     etcd:
-      endpoints: ["http://etcd-01.dc1.example.internal:2379"]
-      ctl_path: ""
+      endpoints: ["https://etcd-01.dc1.example.internal:2379"]
+      profile: orders-etcd
+      # ctl_path                         # etcdctl fallback, only without a profile
     members:                             # optional; overrides automatic mapping
       - name: pg-orders-1                # Patroni member name
         instance: orders-db-01
@@ -396,8 +402,9 @@ backup of another keeps its identifier. It is used in two ways only:
 
 ### 6.3 Moving the per-instance HA settings
 
-`patroni_url`, `patroni_config`, `patroni_ctl_path`, `etcd_endpoints` and
-`etcd_ctl_path` on an instance are deprecated and keep working for M17:
+`patroni_url`, `patroni_profile`, `patroni_config`, `patroni_ctl_path`,
+`etcd_endpoints`, `etcd_profile` and `etcd_ctl_path` on an instance are
+deprecated and keep working for M17:
 
 1. On load, an instance that has any of them and no `cluster:` logs one warning
    that names the replacement.
@@ -407,8 +414,10 @@ backup of another keeps its identifier. It is used in two ways only:
    `id = <scope, lowercased, characters outside [a-z0-9-] replaced by ->`,
    `kind = patroni`, `source = discovered`, `patroni.urls` = the union of their
    `patroni_url` values and `etcd.endpoints` = the union of their
-   `etcd_endpoints`. If that id is already taken by a different cluster, a
-   numeric suffix is added.
+   `etcd_endpoints`. The profile names are carried over; instances that name
+   different profiles are not grouped, and a warning says the cluster must be
+   declared. If that id is already taken by a different cluster, a numeric
+   suffix is added.
 3. From then on the cluster record is what is polled. The instance-level
    settings are ignored once the instance has a `cluster_id`, and
    `ClusterCollector` is no longer appended to the instance's medium group.
