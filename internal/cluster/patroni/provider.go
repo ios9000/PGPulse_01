@@ -3,6 +3,7 @@ package patroni
 import (
 	"context"
 	"errors"
+	"net/http"
 )
 
 var (
@@ -18,6 +19,10 @@ type PatroniConfig struct {
 	PatroniURL     string
 	PatroniConfig  string
 	PatroniCtlPath string
+
+	// HTTPClient is the client for PatroniURL, normally from a connection
+	// profile. Nil means a plain client without a private CA or certificate.
+	HTTPClient *http.Client
 }
 
 // ClusterMember represents a single node in a Patroni cluster.
@@ -60,7 +65,11 @@ func NewProvider(cfg PatroniConfig) PatroniProvider {
 	var providers []PatroniProvider
 
 	if cfg.PatroniURL != "" {
-		providers = append(providers, NewRESTProvider(cfg.PatroniURL))
+		rest := NewRESTProvider(cfg.PatroniURL)
+		if cfg.HTTPClient != nil {
+			rest.httpClient = cfg.HTTPClient
+		}
+		providers = append(providers, rest)
 	}
 	if cfg.PatroniCtlPath != "" || cfg.PatroniConfig != "" {
 		ctlPath := cfg.PatroniCtlPath

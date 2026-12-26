@@ -13,6 +13,7 @@ import (
 	"github.com/ios9000/PGPulse_01/internal/cluster/patroni"
 	"github.com/ios9000/PGPulse_01/internal/collector"
 	"github.com/ios9000/PGPulse_01/internal/config"
+	"github.com/ios9000/PGPulse_01/internal/connprofile"
 	"github.com/ios9000/PGPulse_01/internal/version"
 )
 
@@ -29,7 +30,11 @@ type instanceRunner struct {
 	logger          *slog.Logger
 	evaluator       AlertEvaluator
 	dispatcher      AlertDispatcher
+	profiles        *connprofile.Registry
 }
+
+// patroniTimeout bounds one request to Patroni's REST API.
+const patroniTimeout = 5 * time.Second
 
 // connect opens a connection pool to the instance, detects the PG version, and stores both.
 func (r *instanceRunner) connect(ctx context.Context) error {
@@ -118,11 +123,7 @@ func (r *instanceRunner) buildCollectors() {
 	}
 
 	clusterCollector := collector.NewClusterCollector(id,
-		patroni.NewProvider(patroni.PatroniConfig{
-			PatroniURL:     r.cfg.PatroniURL,
-			PatroniConfig:  r.cfg.PatroniConfig,
-			PatroniCtlPath: r.cfg.PatroniCtlPath,
-		}),
+		r.patroniProvider(),
 		etcd.NewProvider(etcd.ETCDConfig{
 			Endpoints: r.cfg.ETCDEndpoints,
 			CtlPath:   r.cfg.ETCDCtlPath,
@@ -153,6 +154,26 @@ func (r *instanceRunner) buildCollectors() {
 		[]collector.DBCollector{collector.NewDatabaseCollector()},
 		r.store, r.evaluator, r.logger,
 	)
+}
+
+// patroniProvider builds the Patroni client of the instance. A connection
+// profile that cannot be used turns Patroni collection off for the instance:
+// it is never replaced by a connection without the profile.
+func (r *instanceRunner) patroniProvider() patroni.PatroniProvider {
+	cfg := patroni.PatroniConfig{
+		PatroniURL:     r.cfg.PatroniURL,
+		PatroniConfig:  r.cfg.PatroniConfig,
+		PatroniCtlPath: r.cfg.PatroniCtlPath,
+	}
+	if r.cfg.PatroniProfile != "" {
+		client, err := r.profiles.HTTPClient(r.cfg.PatroniProfile, patroniTimeout)
+		if err != nil {
+			r.logger.Error("no Patroni metrics for this instance", "instance", r.cfg.ID, "err", err)
+			return &patroni.NoOpProvider{}
+		}
+		cfg.HTTPClient = client
+	}
+	return patroni.NewProvider(cfg)
 }
 
 // start launches one goroutine per interval group and one for the per-DB runner.

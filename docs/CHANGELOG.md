@@ -1,3 +1,22 @@
+## [M17 hardened clients 1] — 2026-12-26 — connection profiles and the Patroni client
+
+First of four parts of `docs/specs/hardened-clients.md`. PGPulse can now read a Patroni that requires TLS with a private CA and a client certificate.
+
+### Added
+- **`connection_profiles`** in the YAML file: a named CA (`ca_file`), client certificate (`cert_file`, `key_file`) and optional `server_name`. `patroni_profile` on an instance says which profile to use for its `patroni_url`.
+- Files behind a profile are checked at startup and read again when they change, so a renewed certificate needs no restart. PGPulse logs a warning from 30 days before a certificate expires.
+- The server does not start when a profile is unknown or incomplete, a file is missing or does not fit, the private key is accessible to every user on the host, the profile is used with an `http://` address, or it is combined with `patroni_config` or `patroni_ctl_path`. There is no option to skip certificate checks, and an unusable profile never turns into a connection without one.
+- A warning at startup lists Patroni addresses that use plain HTTP to another host. They keep working.
+
+### Changed (may stop the server from starting)
+- A `patroni_url` that contains a user name or password is refused at startup. Patroni does not need the password for reads, and the address is written to the log when a connection fails. Remove the `user:password@` part.
+
+### Fixed
+- One member tag with a value that is not text, such as `clonefrom: true`, made PGPulse drop Patroni's whole answer, so the instance had no Patroni metrics.
+- An instance from the YAML file that was unreachable at startup, or was disabled and enabled again, was started by the hot reload without the settings that exist only in the YAML file (agent, Patroni, etcd, intervals, database filters). It now keeps them.
+
+---
+
 ## [M17 fix] — 2026-12-25 — instances added through the API are collected
 
 ### Fixed

@@ -24,6 +24,7 @@ import (
 	"github.com/ios9000/PGPulse_01/internal/auth"
 	"github.com/ios9000/PGPulse_01/internal/collector"
 	"github.com/ios9000/PGPulse_01/internal/config"
+	"github.com/ios9000/PGPulse_01/internal/connprofile"
 	"github.com/ios9000/PGPulse_01/internal/forecast"
 	"github.com/ios9000/PGPulse_01/internal/ml"
 	"github.com/ios9000/PGPulse_01/internal/orchestrator"
@@ -162,6 +163,15 @@ func main() {
 	}
 	logger = slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: level}))
 	config.WarnOSMetricsSQL(logger, cfg)
+	config.WarnPlainHTTPEndpoints(logger, cfg)
+
+	// Read the certificates and keys behind the connection profiles now, so a
+	// missing or unsafe file stops the server instead of failing in a collector.
+	profiles, err := connprofile.Open(cfg.ConnectionProfiles, logger)
+	if err != nil {
+		logger.Error("invalid connection profile", "err", err)
+		os.Exit(1)
+	}
 
 	// Activate signal handling early so Ctrl-C during startup is caught.
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
@@ -548,7 +558,7 @@ func main() {
 			if mlDetector != nil {
 				apiServer.SetMLDetector(mlDetector, cfg.ML)
 			}
-			startServer(ctx, stop, cfg, apiServer, store, logger, orchEvaluator, orchDispatcher, realDispatcher, pgssStore, pgssCapturer, instanceStore, pbStore, pbResolver, forecastEngine)
+			startServer(ctx, stop, cfg, apiServer, store, logger, orchEvaluator, orchDispatcher, realDispatcher, pgssStore, pgssCapturer, instanceStore, pbStore, pbResolver, forecastEngine, profiles)
 			return
 		}
 
@@ -562,7 +572,7 @@ func main() {
 		apiServer.SetRemediation(remEngine, remStore, remMetricSource)
 		apiServer.SetPGSSStore(pgssStore, cfg.StatementSnapshots)
 		apiServer.SetRCA(rcaEngine, rcaStore)
-		startServer(ctx, stop, cfg, apiServer, store, logger, orchEvaluator, orchDispatcher, realDispatcher, pgssStore, pgssCapturer, instanceStore, pbStore, pbResolver, forecastEngine)
+		startServer(ctx, stop, cfg, apiServer, store, logger, orchEvaluator, orchDispatcher, realDispatcher, pgssStore, pgssCapturer, instanceStore, pbStore, pbResolver, forecastEngine, profiles)
 	} else if len(cfg.Instances) > 0 {
 		// Live mode — in-memory storage with configured instances.
 		liveMode = true
@@ -579,7 +589,7 @@ func main() {
 			nil, alert.NewNullAlertHistoryStore(), nil, nil, nil,
 			liveMode, *flagHistory, authMode)
 		startServer(ctx, stop, cfg, apiServer, store, logger,
-			&orchestrator.NoOpAlertEvaluator{}, &orchestrator.NoOpAlertDispatcher{}, nil, nil, nil, nil, nil, nil, nil)
+			&orchestrator.NoOpAlertEvaluator{}, &orchestrator.NoOpAlertDispatcher{}, nil, nil, nil, nil, nil, nil, nil, profiles)
 	} else {
 		store = orchestrator.NewLogStore(logger)
 		logger.Info("no storage DSN configured, using log-only mode")
@@ -587,7 +597,7 @@ func main() {
 		apiServer := api.New(cfg, store, pinger, nil, nil, logger, nil, nil, nil, nil, nil,
 			false, 0, authMode)
 		startServer(ctx, stop, cfg, apiServer, store, logger,
-			&orchestrator.NoOpAlertEvaluator{}, &orchestrator.NoOpAlertDispatcher{}, nil, nil, nil, nil, nil, nil, nil)
+			&orchestrator.NoOpAlertEvaluator{}, &orchestrator.NoOpAlertDispatcher{}, nil, nil, nil, nil, nil, nil, nil, profiles)
 	}
 }
 
@@ -680,9 +690,10 @@ func startServer(ctx context.Context, stop context.CancelFunc, cfg config.Config
 	pgssStore statements.SnapshotStore, pgssCapturer *statements.SnapshotCapturer,
 	instStore storage.InstanceStore,
 	pbStore playbook.PlaybookStore, pbResolver *playbook.Resolver,
-	fcEngine *forecast.ForecastEngine) {
+	fcEngine *forecast.ForecastEngine, profiles *connprofile.Registry) {
 
 	orch := orchestrator.New(cfg, store, logger, evaluator, dispatcher, instStore)
+	orch.SetConnectionProfiles(profiles)
 	apiServer.SetConnProvider(orch)
 
 	// M15_01: Wire forecast engine with orchestrator as ConnProvider.

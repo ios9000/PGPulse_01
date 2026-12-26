@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"log/slog"
 	"time"
+
+	"github.com/ios9000/PGPulse_01/internal/connprofile"
 )
 
 // Config is the top-level PGPulse configuration.
@@ -22,6 +24,10 @@ type Config struct {
 	MaintenanceForecast    MaintenanceForecastConfig    `koanf:"maintenance_forecast"`
 	OSMetrics              OSMetricsConfig              `koanf:"os_metrics"`
 	Instances              []InstanceConfig             `koanf:"instances"`
+
+	// ConnectionProfiles are the named TLS identities that instances refer to,
+	// for example with patroni_profile. They exist in the YAML file only.
+	ConnectionProfiles []connprofile.Profile `koanf:"connection_profiles"`
 }
 
 // RCAConfig holds root cause analysis engine settings (M14).
@@ -258,6 +264,7 @@ type InstanceConfig struct {
 	PatroniURL     string `koanf:"patroni_url"`      // optional: "http://host:8008"
 	PatroniConfig  string `koanf:"patroni_config"`   // optional: "/etc/patroni/patroni.yml"
 	PatroniCtlPath string `koanf:"patroni_ctl_path"` // optional: "/usr/bin/patronictl"
+	PatroniProfile string `koanf:"patroni_profile"`  // optional: connection_profiles name; needs an https patroni_url
 
 	// ETCD (M6)
 	ETCDEndpoints []string `koanf:"etcd_endpoints"` // optional: ["http://host:2379"]

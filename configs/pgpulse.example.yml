@@ -93,6 +93,18 @@ alerting:
 os_metrics:
   method: "agent"
 
+# Connection profiles — TLS material for servers around PostgreSQL that use a
+# private CA or ask for a client certificate. Instances refer to a profile by name.
+# Every file is read at startup, and again when it changes (no restart to renew).
+# The key must not be accessible to other users (chmod 640 or stricter).
+# There is no option to skip certificate checks. See docs/specs/hardened-clients.md.
+# connection_profiles:
+#   - name: "demo"
+#     ca_file: "/etc/pgpulse/tls/ca.crt"        # trust only this CA; empty = the system's public CAs
+#     cert_file: "/etc/pgpulse/tls/client.crt"  # PGPulse's client certificate
+#     key_file: "/etc/pgpulse/tls/client.key"
+#     server_name: ""                           # only when the server's certificate lacks its address
+
 # PostgreSQL instances to monitor.
 # Each instance requires a user with the pg_monitor role (never superuser).
 # Create with: CREATE USER pgpulse_monitor WITH PASSWORD '...' IN ROLE pg_monitor;
@@ -101,6 +113,9 @@ instances:
     dsn: "postgres://pgpulse_monitor:${MONITOR_PASSWORD}@db-primary.example.com:5432/postgres?sslmode=require"
     enabled: true
     agent_url: "http://db-primary.example.com:9187"   # pgpulse-agent on the database host (OS metrics)
+    # Patroni REST API (optional). PGPulse only reads and needs no Patroni password.
+    # patroni_url: "https://db-primary.example.com:8008"
+    # patroni_profile: "demo"   # requires an https:// address
     intervals:
       high:   10s    # connections, cache, wait events, locks, long transactions
       medium: 60s    # replication, statements, checkpoint, progress collectors
