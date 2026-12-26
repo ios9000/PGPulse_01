@@ -3,8 +3,9 @@
 # deploy.sh; not meant to be started by hand except for "verify" and "audit".
 #
 # Steps: install-bundle | ssh | firewall bootstrap|final | packages | tls | proxy
-#        | time | logs | etcd | etcd-wait | etcd-auth | patroni | patroni-wait ROLE
-#        | pg-roles | pgbouncer | haproxy | verify TOKEN | audit
+#        | etcd-install | time | logs | etcd | etcd-wait | etcd-auth | patroni
+#        | patroni-wait | pg-roles | pgbouncer | haproxy | agent | pgpulse
+#        | verify TOKEN | audit
 #
 # Every service step fails closed: it refuses to run unless the firewall is
 # loaded with default drop and the node's TLS material is in place.
@@ -15,6 +16,13 @@ BUNDLE=/opt/pgcluster/bundle
 SELF_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 TLS=/etc/pgcluster/tls
 export DEBIAN_FRONTEND=noninteractive
+
+# etcd comes from the project's GitHub release. Ubuntu 24.04 ships 3.4.30, where a
+# client certificate alone, without a login, is enough to raise an alarm that stops
+# all writes (CVE-2026-33413, fixed in 3.5.28). The checksum is the one published in
+# SHA256SUMS of the release. etcd 3.5 is maintained until July 2027.
+ETCD_VERSION=3.5.37
+ETCD_SHA256=0efac60d0d5546b1745a52856fd7d3317b1485a2b5f4abbed0f45a2d39cd8974
 
 die()  { printf 'ERROR [%s]: %s\n' "${NODE_NAME:-node}" "$*" >&2; exit 1; }
 info() { printf '    %s\n' "$*"; }
@@ -60,6 +68,17 @@ tls_copy() { # tls_copy DIR OWNER: a private copy of the TLS files for one servi
 	install -d -m 0750 -o "$2" -g "$2" "$1"
 	install -m 0644 -o "$2" -g "$2" "$TLS/ca.crt" "$TLS/node.crt" "$1/"
 	install -m 0600 -o "$2" -g "$2" "$TLS/node.key" "$1/node.key"
+}
+
+service_user() { # service_user NAME: a system account without a login shell or a password
+	if ! getent passwd "$1" >/dev/null; then
+		useradd --system --user-group --no-create-home --home-dir /nonexistent --shell /usr/sbin/nologin "$1"
+	fi
+	[ "$(id -u "$1")" -lt 1000 ] || die "account $1 exists as a login user; the cluster needs that name for a service"
+}
+
+install_secret() { # install_secret FILE OWNER: standard input becomes a file only OWNER can read
+	install -m 0600 -o "$2" -g "$2" /dev/stdin "$1"
 }
 
 # A service must not come up at boot before the firewall is loaded.
@@ -145,7 +164,7 @@ step_packages() {
 	printf 'create_main_cluster = false\n' >/etc/postgresql-common/createcluster.conf
 	chmod 644 /etc/postgresql-common/createcluster.conf
 	apt-get update -qq
-	local common=(curl openssl chrony rsyslog rsyslog-gnutls logrotate cron etcd-server etcd-client)
+	local common=(curl openssl chrony rsyslog rsyslog-gnutls logrotate cron)
 	if [ "$ROLE" = mon ]; then
 		apt-get install -y -qq "${common[@]}" squid haproxy "postgresql-client-$PG_VERSION"
 	else
@@ -154,7 +173,9 @@ step_packages() {
 	# Nothing runs until its hardened configuration is written by a later step.
 	systemctl disable --now etcd patroni pgbouncer haproxy squid >/dev/null 2>&1 || true
 	unblock_service_start; trap - EXIT
-	ok "packages installed, services held back"
+	service_user etcd      # etcd itself comes from etcd-install, not from a package
+	service_user pgpulse   # the agent on the database nodes, PGPulse's own files on mon-01
+	ok "packages and service accounts installed, services held back"
 }
 
 step_tls() {
@@ -165,7 +186,10 @@ step_tls() {
 	require_tls
 	tls_copy /etc/etcd/tls etcd
 	tls_copy /etc/pgcluster/tls-syslog syslog
-	[ "$ROLE" = db ] && tls_copy /etc/pgcluster/tls-postgres postgres
+	if [ "$ROLE" = db ]; then
+		tls_copy /etc/pgcluster/tls-postgres postgres
+		tls_copy /etc/pgcluster/tls-agent pgpulse
+	fi
 	ok "TLS material installed"
 }
 
@@ -177,6 +201,29 @@ step_proxy() {
 	write_apt_proxy
 	apt-get update -qq || die "apt does not work through the package proxy"
 	ok "package proxy running; apt on mon-01 now uses it"
+}
+
+step_etcd_install() {
+	require_firewall allow-bootstrap
+	[ "$(dpkg --print-architecture)" = amd64 ] || die "the pinned etcd archive is for amd64, this node is $(dpkg --print-architecture)"
+	local name="etcd-v$ETCD_VERSION-linux-amd64" dir=/opt/pgcluster/etcd
+	local archive="$dir/$name.tar.gz"
+	install -d -m 0700 "$dir"
+	if ! sha256sum -c --status <<<"$ETCD_SHA256  $archive" 2>/dev/null; then
+		curl -fsSL --proto '=https' --retry 3 --max-time 300 --proxy "http://$MON_IP:3128" -o "$archive" \
+			"https://github.com/etcd-io/etcd/releases/download/v$ETCD_VERSION/$name.tar.gz" \
+			|| die "cannot download etcd through the package proxy; are the GitHub hosts in PROXY_ALLOW_DOMAINS?"
+		if ! sha256sum -c --status <<<"$ETCD_SHA256  $archive"; then
+			rm -f "$archive"
+			die "the etcd archive does not match the pinned checksum; it was deleted and nothing was installed"
+		fi
+	fi
+	tar -xzf "$archive" -C "$dir" --no-same-owner "$name/etcd" "$name/etcdctl"
+	install -m 0755 -o root -g root "$dir/$name/etcd" "$dir/$name/etcdctl" /usr/local/bin/
+	rm -rf "${dir:?}/$name"
+	install -m 0644 "$FILES/etcd.service" /etc/systemd/system/etcd.service
+	systemctl daemon-reload
+	ok "etcd $ETCD_VERSION installed, checksum verified"
 }
 
 step_time() {
@@ -210,14 +257,15 @@ step_logs() {
 
 step_etcd() {
 	require_firewall; require_tls
+	[ "$(/usr/local/bin/etcd --version 2>/dev/null | head -1)" = "etcd Version: $ETCD_VERSION" ] \
+		|| die "etcd $ETCD_VERSION is not installed; run the 'etcd-install' step first"
 	local d="$FILES/etcd.default"
 	if ! grep -q '^ETCD_CLIENT_CERT_AUTH=true' "$d" || ! grep -q '^ETCD_PEER_CLIENT_CERT_AUTH=true' "$d" \
 		|| ! grep -q '^ETCD_ENABLE_V2=false' "$d" || grep -q 'http://' "$d"; then
 		die "rendered etcd configuration is not TLS-only with client certificates; refusing to start etcd"
 	fi
 	install -m 0644 "$FILES/etcd.default" /etc/default/etcd
-	install -d -m 0700 -o etcd -g etcd /var/lib/etcd/pgcluster
-	bind_to_firewall etcd
+	install -d -m 0700 -o etcd -g etcd /var/lib/etcd /var/lib/etcd/pgcluster
 	systemctl enable etcd >/dev/null 2>&1
 	systemctl restart --no-block etcd   # a member waits for its peers; etcd-wait checks the result
 	ok "etcd member started"
@@ -249,8 +297,12 @@ step_etcd_auth() {
 		"${e[@]}" auth enable >/dev/null
 	fi
 	"${e[@]}" user list >/dev/null 2>&1 && die "etcd still answers without credentials after 'auth enable'"
-	ETCDCTL_USER="root:$ETCD_ROOT_PASS" "${e[@]}" user list >/dev/null || die "etcd root login does not work"
-	ok "etcd authentication is on; role 'patroni' is limited to /service/"
+	export ETCDCTL_USER="root:$ETCD_ROOT_PASS"
+	"${e[@]}" user list >/dev/null || die "etcd root login does not work"
+	# PGPulse only asks who the members are and who leads. A user without a role can do that and read no key.
+	"${e[@]}" user get pgpulse >/dev/null 2>&1 || printf '%s\n' "$ETCD_PGPULSE_PASS" | "${e[@]}" user add pgpulse --interactive=false >/dev/null
+	unset ETCDCTL_USER
+	ok "etcd authentication is on; role 'patroni' is limited to /service/, user 'pgpulse' has no role"
 }
 
 step_patroni() {
@@ -272,20 +324,34 @@ step_patroni() {
 
 step_patroni_wait() {
 	require_role db
-	local want="${1:-primary}" _
+	local state _
 	for _ in $(seq 1 100); do
-		if [ "$("${CURL_MTLS[@]}" -o /dev/null -w '%{http_code}' "https://$NODE_IP:8008/$want" 2>/dev/null)" = 200 ]; then
-			ok "Patroni reports this node as $want"; return
-		fi
+		for state in primary replica; do
+			if [ "$("${CURL_MTLS[@]}" -o /dev/null -w '%{http_code}' "https://$NODE_IP:8008/$state" 2>/dev/null)" = 200 ]; then
+				ok "Patroni reports this node as $state"; return
+			fi
+		done
 		sleep 3
 	done
 	journalctl -u patroni -n 30 --no-pager || true
-	die "Patroni did not report '$want' within 5 minutes"
+	die "Patroni did not report this node as primary or replica within 5 minutes"
 }
 
 step_pg_roles() {
 	require_role db
-	[ "$(runuser -u postgres -- psql -XAtc 'select pg_is_in_recovery()')" = f ] || die "this node is not the primary; run pg-roles on the primary"
+	case "$(runuser -u postgres -- psql -XAtc 'select pg_is_in_recovery()')" in
+		f) ;;
+		t) # A replica gets them from the primary; make sure that it did.
+			local _
+			for _ in $(seq 1 10); do
+				if [ "$(runuser -u postgres -- psql -XAtc "select count(*) from pg_roles where rolname in ('pgpulse_monitor', 'app')")" = 2 ]; then
+					ok "replica, roles received from the primary"; return
+				fi
+				sleep 1
+			done
+			die "the roles did not arrive from the primary";;
+		*) die "PostgreSQL does not answer on this node";;
+	esac
 	export APP_PASS MONITOR_PASS
 	runuser -u postgres -- psql -X -v ON_ERROR_STOP=1 -q <<'SQL'
 \getenv app_pass APP_PASS
@@ -326,6 +392,42 @@ step_haproxy() {
 	ok "HAProxy started"
 }
 
+step_agent() {
+	require_role db; require_firewall; require_tls
+	local y="$FILES/pgpulse-agent.yml" _
+	if ! grep -q '^  tls_cert: ' "$y" || ! grep -q '^  client_ca_file: ' "$y" || ! grep -q '^  allowed_clients: \["pgpulse"\]$' "$y"; then
+		die "rendered agent configuration lacks TLS or the client certificate check; refusing to start"
+	fi
+	[ -s "$SELF_DIR/pgpulse-agent" ] || die "the bundle holds no agent binary; run 'deploy.sh all'"
+	install -m 0755 -o root -g root "$SELF_DIR/pgpulse-agent" /usr/local/bin/pgpulse-agent
+	install -d -m 0755 /etc/pgpulse
+	install -m 0644 "$y" /etc/pgpulse/pgpulse-agent.yml
+	install -m 0644 "$FILES/pgpulse-agent.service" /etc/systemd/system/pgpulse-agent.service
+	systemctl daemon-reload
+	systemctl enable pgpulse-agent >/dev/null 2>&1; systemctl restart pgpulse-agent
+	for _ in $(seq 1 10); do
+		if tcp_open "$NODE_IP" 9187; then ok "PGPulse agent started"; return; fi
+		sleep 1
+	done
+	journalctl -u pgpulse-agent -n 10 --no-pager -o cat || true
+	die "the PGPulse agent does not listen on $NODE_IP:9187"
+}
+
+# What a PGPulse server on mon-01 needs to read this cluster. The server itself is installed by hand.
+step_pgpulse() {
+	require_role mon; require_firewall; require_tls
+	local crt="$SELF_DIR/tls/pgpulse.crt" d=/etc/pgpulse
+	openssl verify -CAfile "$TLS/ca.crt" -purpose sslclient "$crt" >/dev/null 2>&1 || die "PGPulse's client certificate does not verify against the cluster CA"
+	openssl verify -CAfile "$TLS/ca.crt" -purpose sslserver "$crt" >/dev/null 2>&1 && die "PGPulse's certificate could also pose as a server; create it again with pki.sh"
+	install -d -m 0750 -o root -g pgpulse "$d" "$d/tls" "$d/secrets"
+	install -m 0644 "$TLS/ca.crt" "$crt" "$d/tls/"
+	install_secret "$d/tls/pgpulse.key" pgpulse <"$SELF_DIR/tls/pgpulse.key"
+	install_secret "$d/secrets/etcd_password" pgpulse <<<"$ETCD_PGPULSE_PASS"
+	install_secret "$d/secrets/pgpass" pgpulse <<<"*:5432:*:pgpulse_monitor:$MONITOR_PASS"
+	install -m 0644 "$FILES/pgpulse-cluster.yml" "$d/pgpulse-cluster.yml"
+	ok "client certificate, secrets and connection settings for PGPulse are in $d"
+}
+
 # ---------- verification and negative tests ----------
 
 FAILED=0
@@ -335,6 +437,11 @@ expect_ok()   { local d="$1"; shift; if "$@" >/dev/null 2>&1; then pass "$d"; el
 expect_fail() { local d="$1"; shift; if "$@" >/dev/null 2>&1; then fail "$d"; else pass "$d"; fi; }
 tcp_open() { timeout 5 bash -c "exec 3<>/dev/tcp/$1/$2" 2>/dev/null; }
 http_code() { curl -s --max-time 5 -o /dev/null -w '%{http_code}' "$@" 2>/dev/null || true; }
+expect_code() { # expect_code CODE DESCRIPTION CURL_ARG...
+	local want="$1" d="$2" got; shift 2
+	got="$(http_code "$@")"
+	if [ "$got" = "$want" ]; then pass "$d"; else fail "$d (HTTP $got, expected $want)"; fi
+}
 
 verify_common() {
 	require_firewall; require_tls
@@ -369,6 +476,9 @@ verify_common() {
 	expect_fail "etcd refuses a certificate without credentials" etcdctl_tls --endpoints="$ep" get /service/ --prefix --keys-only
 	expect_fail "etcd refuses wrong credentials" env ETCDCTL_USER="patroni:wrong" etcdctl --cacert "$TLS/ca.crt" --cert "$TLS/node.crt" --key "$TLS/node.key" --endpoints="$ep" get /service/ --prefix --keys-only
 	if [ "$(http_code --cacert "$TLS/ca.crt" --cert "$TLS/node.crt" --key "$TLS/node.key" "$ep/v2/keys")" = 404 ]; then pass "etcd v2 API is off"; else fail "etcd v2 API answers"; fi
+	# Clearing an alarm that is not set changes nothing, so this is safe where it succeeds.
+	expect_code 400 "etcd refuses an alarm request without a login (CVE-2026-33413)" --cacert "$TLS/ca.crt" --cert "$TLS/node.crt" --key "$TLS/node.key" \
+		-d '{"action":"DEACTIVATE","memberID":"1","alarm":"NOSPACE"}' "$ep/v3/maintenance/alarm"
 	expect_ok "etcd accepts the Patroni role with certificate and password" env ETCDCTL_USER="patroni:$ETCD_PATRONI_PASS" etcdctl --cacert "$TLS/ca.crt" --cert "$TLS/node.crt" --key "$TLS/node.key" --endpoints="$ep" get /service/ --prefix --keys-only
 	expect_fail "etcd Patroni role cannot read outside /service/" env ETCDCTL_USER="patroni:$ETCD_PATRONI_PASS" etcdctl --cacert "$TLS/ca.crt" --cert "$TLS/node.crt" --key "$TLS/node.key" --endpoints="$ep" get /other
 }
@@ -382,6 +492,12 @@ verify_db() {
 	if [ "$code" = 401 ]; then pass "Patroni refuses a configuration change without the password"; else fail "Patroni configuration change without password returned HTTP $code"; fi
 	code="$(http_code --cacert "$TLS/ca.crt" --cert "$TLS/node.crt" --key "$TLS/node.key" -u "patroni:wrong" -X PATCH -H 'Content-Type: application/json' -d '{}' "$api/config")"
 	if [ "$code" = 401 ]; then pass "Patroni refuses a configuration change with a wrong password"; else fail "Patroni configuration change with a wrong password returned HTTP $code"; fi
+
+	local agent="https://$NODE_IP:9187"
+	expect_fail "the agent refuses plain HTTP" curl -sf --max-time 5 "http://$NODE_IP:9187/health"
+	expect_fail "the agent refuses a client without a certificate" curl -sf --max-time 5 --cacert "$TLS/ca.crt" "$agent/health"
+	expect_code 403 "the agent refuses the certificate of a cluster node" --cacert "$TLS/ca.crt" --cert "$TLS/node.crt" --key "$TLS/node.key" "$agent/health"
+	expect_fail "the agent on the other database node cannot be reached from here" tcp_open "$PEER_IP" 9187
 
 	local hba="/var/lib/postgresql/$PG_VERSION/pgcluster/pg_hba.conf"
 	local rules
@@ -405,6 +521,28 @@ verify_db() {
 	pass "test log line sent to mon-01"
 }
 
+# With exactly the files a PGPulse server on mon-01 uses: it can read what it needs and change nothing.
+verify_pgpulse() {
+	local d=/etc/pgpulse f ip
+	local cert=(--cacert "$d/tls/ca.crt" --cert "$d/tls/pgpulse.crt" --key "$d/tls/pgpulse.key")
+	for f in tls/pgpulse.key secrets/etcd_password secrets/pgpass; do
+		if [ "$(stat -c '%a %U' "$d/$f" 2>/dev/null)" = "600 pgpulse" ]; then pass "$d/$f is readable by pgpulse only"; else fail "$d/$f has the wrong owner or mode"; fi
+	done
+	for ip in "$PG01_IP" "$PG02_IP"; do
+		expect_code 200 "PGPulse reads the agent on $ip" "${cert[@]}" "https://$ip:9187/health"
+		expect_code 200 "PGPulse reads Patroni on $ip" "${cert[@]}" "https://$ip:8008/cluster"
+		expect_code 401 "PGPulse cannot change the Patroni configuration on $ip" "${cert[@]}" -X PATCH -H 'Content-Type: application/json' -d '{}' "https://$ip:8008/config"
+		expect_ok "PGPulse reads PostgreSQL on $ip" env PGPASSFILE="$d/secrets/pgpass" PGCONNECT_TIMEOUT=5 \
+			psql -wXAtc 'select 1' "host=$ip dbname=postgres user=pgpulse_monitor sslmode=verify-full sslrootcert=$d/tls/ca.crt"
+	done
+	local e=(etcdctl "${cert[@]}" --endpoints="$ALL_ETCD") login
+	login="pgpulse:$(cat "$d/secrets/etcd_password")"
+	expect_ok "PGPulse reads the etcd members" env ETCDCTL_USER="$login" "${e[@]}" member list
+	expect_ok "PGPulse reads the etcd status" env ETCDCTL_USER="$login" "${e[@]}" endpoint status
+	expect_fail "PGPulse cannot read a key in etcd" env ETCDCTL_USER="$login" "${e[@]}" get /service/ --prefix --keys-only
+	expect_fail "PGPulse cannot write a key in etcd" env ETCDCTL_USER="$login" "${e[@]}" put /pgpulse-verify x
+}
+
 verify_mon() {
 	local token="$1" node
 	expect_fail "HAProxy statistics are not reachable on the private address" tcp_open "$MON_IP" 7000
@@ -417,6 +555,7 @@ verify_mon() {
 		pass "HAProxy port 5001 reaches a replica"
 	else fail "HAProxy port 5001 does not reach a replica"; fi
 	unset PGPASSWORD
+	verify_pgpulse
 	sleep 5
 	for node in pg-01 pg-02; do
 		if grep -rqs "$token $node" /var/log/remote/; then pass "log line from $node arrived on mon-01"; else fail "log line from $node did not arrive on mon-01"; fi
@@ -442,12 +581,14 @@ step_audit() {
 	printf '## accepted SSH logins, last 7 days\n'
 	journalctl -u ssh --since '7 days ago' --no-pager -o cat 2>/dev/null | grep -E 'Accepted ' | sed -E 's/ port [0-9]+//' | sort | uniq -c || true
 	printf '## SSH logins attempted as a service account or root, last 7 days\n'
-	journalctl -u ssh --since '7 days ago' --no-pager -o cat 2>/dev/null | grep -E "(for|user) (invalid user )?(root|postgres|etcd|haproxy|proxy|syslog|pgbouncer) " | sed -E 's/ port [0-9]+//' | sort | uniq -c || true
+	journalctl -u ssh --since '7 days ago' --no-pager -o cat 2>/dev/null | grep -E "(for|user) (invalid user )?(root|postgres|etcd|haproxy|proxy|syslog|pgbouncer|pgpulse) " | sed -E 's/ port [0-9]+//' | sort | uniq -c || true
 	printf '## authorized_keys files\n'
 	find / -xdev \( -name authorized_keys -o -name authorized_keys2 \) -type f -exec sha256sum {} + 2>/dev/null || true
 	printf '## configuration checksums\n'
 	sha256sum /etc/nftables.conf /etc/ssh/sshd_config /etc/ssh/sshd_config.d/* /etc/default/etcd /etc/patroni/config.yml \
-		/etc/pgbouncer/pgbouncer.ini /etc/haproxy/haproxy.cfg /etc/squid/squid.conf /etc/sudoers /etc/sudoers.d/* 2>/dev/null || true
+		/etc/pgbouncer/pgbouncer.ini /etc/haproxy/haproxy.cfg /etc/squid/squid.conf /etc/pgpulse/*.yml /etc/sudoers /etc/sudoers.d/* 2>/dev/null || true
+	printf '## programs installed outside the package manager\n'
+	find /usr/local -xdev -type f -perm /111 -exec sha256sum {} + 2>/dev/null || true
 	printf '## enabled systemd units and timers\n'
 	systemctl list-unit-files --state=enabled --no-legend --no-pager | awk '{print $1}' | sort
 	printf '## cron entries\n'
@@ -484,15 +625,18 @@ case "$step" in
 	proxy)          step_proxy;;
 	time)           step_time;;
 	logs)           step_logs;;
+	etcd-install)   step_etcd_install;;
 	etcd)           step_etcd;;
 	etcd-wait)      step_etcd_wait;;
 	etcd-auth)      step_etcd_auth;;
 	patroni)        step_patroni;;
-	patroni-wait)   step_patroni_wait "$@";;
+	patroni-wait)   step_patroni_wait;;
 	pg-roles)       step_pg_roles;;
 	pgbouncer)      step_pgbouncer;;
 	haproxy)        step_haproxy;;
+	agent)          step_agent;;
+	pgpulse)        step_pgpulse;;
 	verify)         step_verify "$@";;
 	audit)          step_audit;;
-	*) sed -n '2,10p' "$0"; exit 2;;
+	*) sed -n '2,11p' "$0"; exit 2;;
 esac
