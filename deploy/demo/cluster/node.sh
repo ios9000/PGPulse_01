@@ -90,17 +90,19 @@ step_ssh() {
 	home="$(getent passwd "$ADMIN_USER" | cut -d: -f6)" || die "admin user $ADMIN_USER does not exist"
 	keys="$home/.ssh/authorized_keys"
 	[ -s "$keys" ] || die "$keys is empty; hardening SSH now would lock you out"
-	# Service accounts and root never log in over SSH: remove their keys, lock their passwords.
+	# Only the admin user logs in over SSH. Keys of every other account are removed:
+	# root and service accounts, and also other login users such as the image's
+	# default "ubuntu" (AllowUsers already refuses them; a leftover key would
+	# become usable again the moment that line is lost). Passwords of root and
+	# service accounts are locked.
 	local user uid uhome
 	while IFS=: read -r user _ uid _ _ uhome _; do
 		[ "$user" = "$ADMIN_USER" ] && continue
-		if [ "$uid" -lt 1000 ] || [ "$user" = nobody ]; then
-			if [ -e "$uhome/.ssh/authorized_keys" ] || [ -e "$uhome/.ssh/authorized_keys2" ]; then
-				info "removing SSH keys of $user"
-				rm -f "$uhome/.ssh/authorized_keys" "$uhome/.ssh/authorized_keys2"
-			fi
-			passwd -l "$user" >/dev/null 2>&1 || true
+		if [ -e "$uhome/.ssh/authorized_keys" ] || [ -e "$uhome/.ssh/authorized_keys2" ]; then
+			info "removing SSH keys of $user"
+			rm -f "$uhome/.ssh/authorized_keys" "$uhome/.ssh/authorized_keys2"
 		fi
+		if [ "$uid" -lt 1000 ] || [ "$user" = nobody ]; then passwd -l "$user" >/dev/null 2>&1 || true; fi
 	done </etc/passwd
 	install -m 0644 "$FILES/sshd.conf" /etc/ssh/sshd_config.d/00-pgcluster.conf
 	sshd -t || { rm -f /etc/ssh/sshd_config.d/00-pgcluster.conf; die "sshd rejected the hardened configuration; it was removed again"; }
@@ -143,7 +145,7 @@ step_packages() {
 	printf 'create_main_cluster = false\n' >/etc/postgresql-common/createcluster.conf
 	chmod 644 /etc/postgresql-common/createcluster.conf
 	apt-get update -qq
-	local common=(curl openssl chrony rsyslog rsyslog-gnutls etcd-server etcd-client)
+	local common=(curl openssl chrony rsyslog rsyslog-gnutls logrotate cron etcd-server etcd-client)
 	if [ "$ROLE" = mon ]; then
 		apt-get install -y -qq "${common[@]}" squid haproxy "postgresql-client-$PG_VERSION"
 	else
@@ -192,7 +194,14 @@ step_time() {
 
 step_logs() {
 	require_firewall allow-bootstrap; require_tls
-	[ "$ROLE" = mon ] && install -d -m 0750 -o syslog -g adm /var/log/remote
+	if [ "$ROLE" = mon ]; then
+		install -d -m 0750 -o syslog -g adm /var/log/remote
+		install -m 0644 "$FILES/logrotate.remote" /etc/logrotate.d/pgcluster-remote
+		logrotate -d /etc/logrotate.d/pgcluster-remote >/dev/null 2>&1 || die "logrotate rejected the configuration for /var/log/remote"
+		# The daily logrotate run is too slow for a size cap; check this one file every hour.
+		printf '#!/bin/sh\nexec /usr/sbin/logrotate /etc/logrotate.d/pgcluster-remote\n' >/etc/cron.hourly/pgcluster-logrotate
+		chmod 755 /etc/cron.hourly/pgcluster-logrotate
+	fi
 	install -m 0644 "$FILES/rsyslog.conf" /etc/rsyslog.d/60-pgcluster.conf
 	rsyslogd -N1 >/dev/null 2>&1 || { rm -f /etc/rsyslog.d/60-pgcluster.conf; die "rsyslog rejected the configuration; it was removed again"; }
 	systemctl restart rsyslog
@@ -345,9 +354,9 @@ verify_common() {
 	local user uid uhome found=""
 	while IFS=: read -r user _ uid _ _ uhome _; do
 		[ "$user" = "$ADMIN_USER" ] && continue
-		{ [ "$uid" -lt 1000 ] || [ "$user" = nobody ]; } && [ -e "$uhome/.ssh/authorized_keys" ] && found+=" $user"
+		if [ -e "$uhome/.ssh/authorized_keys" ] || [ -e "$uhome/.ssh/authorized_keys2" ]; then found+=" $user"; fi
 	done </etc/passwd
-	if [ -z "$found" ]; then pass "no SSH keys under root or service accounts"; else fail "SSH keys found under:$found"; fi
+	if [ -z "$found" ]; then pass "no SSH keys under any account except $ADMIN_USER"; else fail "SSH keys found under:$found"; fi
 
 	expect_fail "outbound to a public address on 443 is blocked" tcp_open 1.1.1.1 443
 	expect_fail "outbound to a public address on 9090 is blocked" tcp_open 1.1.1.1 9090

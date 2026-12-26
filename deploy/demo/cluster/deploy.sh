@@ -7,13 +7,13 @@
 #
 #   deploy.sh check                 validate cluster.conf and the secrets
 #   deploy.sh render                render every config into ~/.pgpulse-cluster/render
-#   deploy.sh exposure-plan         show the firewall and SSH rules and their approval code
+#   deploy.sh exposure-plan         show the firewall, SSH and proxy rules and their approval code
 #   deploy.sh all --approve CODE    deploy the three VMs, then run the verification
 #   deploy.sh verify                run the verification and the negative tests again
 #   deploy.sh audit                 print the detection baseline of every node
 #   deploy.sh step NODE STEP [ARG]  run one node.sh step (see node.sh)
 #
-# Exposure rules (firewall and SSH) are applied only when the approval code of
+# Exposure rules (firewall, SSH and the proxy allowlist) are applied only when the approval code of
 # exactly these rules was given once with --approve. A changed rule set has a
 # new code. Approvals are recorded in ~/.pgpulse-cluster/approvals.log.
 set -euo pipefail
@@ -74,6 +74,7 @@ render_node() {
 		render haproxy.cfg.tmpl "$out/files/haproxy.cfg"
 		render squid.conf.tmpl "$out/files/squid.conf"
 		render rsyslog.receive.conf.tmpl "$out/files/rsyslog.conf"
+		render logrotate.remote.tmpl "$out/files/logrotate.remote"
 		render chrony.mon.conf.tmpl "$out/files/chrony.conf"
 	else
 		SSH_TCP_FORWARDING=no
@@ -111,6 +112,7 @@ exposure_files() {
 		printf '%s\n' "$RENDER_DIR/$node/files/nftables.conf" "$RENDER_DIR/$node/files/sshd.conf"
 	done
 	printf '%s\n' "$RENDER_DIR/mon-01/files/nftables.bootstrap.conf"
+	printf '%s\n' "$RENDER_DIR/mon-01/files/squid.conf"   # the proxy allowlist decides what mon-01 may reach
 }
 exposure_code() { exposure_files | xargs cat | sha256sum | cut -c1-12; }
 
@@ -126,7 +128,7 @@ require_approval() {
 	if [ -f "$log" ] && grep -q " $code " "$log"; then return 0; fi
 	if [ "$given" != "$code" ]; then
 		exposure_plan
-		die "these firewall and SSH rules are not approved yet; review them above and re-run with --approve $code"
+		die "these firewall, SSH and proxy rules are not approved yet; review them above and re-run with --approve $code"
 	fi
 	printf '%s %s approved-by=%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$code" "$(id -un)" >>"$log"
 	info "exposure rules $code approved and recorded in $log"
@@ -195,7 +197,9 @@ APPROVE=""
 args=()
 while [ $# -gt 0 ]; do
 	case "$1" in
-		--approve) APPROVE="${2:-}"; shift 2;;
+		--approve)
+			[ $# -ge 2 ] && [[ "$2" =~ ^[0-9a-f]{12}$ ]] || die "--approve needs the 12-character code printed by 'deploy.sh exposure-plan'"
+			APPROVE="$2"; shift 2;;
 		*) args+=("$1"); shift;;
 	esac
 done
@@ -211,7 +215,8 @@ case "$cmd" in
 		[ "${#args[@]}" -ge 2 ] || die "usage: deploy.sh step NODE STEP [ARG]"
 		[[ "${args[*]:1}" =~ ^[a-z0-9\ -]+$ ]] || die "step and its argument may hold only lowercase letters, digits and dashes"
 		render_all
-		case "${args[1]}" in firewall|ssh|install-bundle) require_approval "$APPROVE";; esac
+		# The step may arrive as one quoted word ("firewall final"); judge its first word.
+		case "${args[1]%% *}" in firewall|ssh|proxy|install-bundle) require_approval "$APPROVE";; esac
 		step "${args[0]}" "${args[*]:1}";;
 	*) sed -n '6,18p' "$0"; exit 2;;
 esac

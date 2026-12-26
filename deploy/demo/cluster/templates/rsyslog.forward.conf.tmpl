@@ -6,7 +6,7 @@ global(
 )
 action(
   type="omfwd" target="@@MON_IP@@" port="6514" protocol="tcp"
-  StreamDriver="gtls" StreamDriverMode="1" StreamDriverAuthMode="x509/certvalid"
+  StreamDriver="gtls" StreamDriverMode="1" StreamDriverAuthMode="x509/name" StreamDriverPermittedPeers="mon-01"
   queue.type="LinkedList" queue.filename="fwd_mon01" queue.maxDiskSpace="256m"
   queue.saveOnShutdown="on" action.resumeRetryCount="-1"
 )

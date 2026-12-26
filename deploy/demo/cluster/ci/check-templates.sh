@@ -54,6 +54,10 @@ for kw in 'PermitRootLogin no' 'PasswordAuthentication no' 'KbdInteractiveAuthen
 	must_have "$T/sshd.conf.tmpl" "^$kw" "$kw"
 done
 must_have "$T/squid.conf.tmpl" '^http_access deny all$' "proxy denies everything not allowlisted"
+must_have "$T/rsyslog.receive.conf.tmpl" 'secpath-replace' "received host names cannot escape the log directory"
+must_have "$T/rsyslog.receive.conf.tmpl" 'AuthMode="x509/name"' "log receiver pins its senders"
+must_have "$T/rsyslog.forward.conf.tmpl" 'StreamDriverPermittedPeers="mon-01"' "log sender pins its receiver"
+must_have "$HERE/deploy.sh" 'files/squid\.conf' "the proxy allowlist is part of the approval code"
 
 # --- no secrets in the repository copy
 must_not "$HERE" 'BEGIN [A-Z ]*PRIVATE KEY' "no private key in the kit"
@@ -74,10 +78,25 @@ if "$HERE/deploy.sh" all >/dev/null 2>&1; then bad "deploy.sh all ran without an
 sed -i 's#^ADMIN_CIDRS=.*#ADMIN_CIDRS="0.0.0.0/0"#' "$PGCLUSTER_HOME/cluster.conf"
 if "$HERE/deploy.sh" check >/dev/null 2>&1; then bad "an open SSH allowlist (0.0.0.0/0) was accepted"; else good "an open SSH allowlist is refused"; fi
 if PGCLUSTER_HOME="$HERE/.state" "$HERE/deploy.sh" check >/dev/null 2>&1; then bad "a state directory inside the repository was accepted"; else good "a state directory inside the repository is refused"; fi
-if command -v nft >/dev/null && [ "$(id -u)" -eq 0 ]; then
+# nft syntax validation needs the nft binary and root (directly or through sudo).
+# Set CLUSTER_KIT_REQUIRE_NFT=1 (CI does) to make a skip a failure.
+nft_cmd=()
+if command -v nft >/dev/null; then
+	if [ "$(id -u)" -eq 0 ]; then nft_cmd=(nft); elif sudo -n true 2>/dev/null; then nft_cmd=(sudo -n "$(command -v nft)"); fi
+fi
+if [ "${#nft_cmd[@]}" -gt 0 ]; then
 	sed -i 's#^ADMIN_CIDRS=.*#ADMIN_CIDRS="203.0.113.10/32"#' "$PGCLUSTER_HOME/cluster.conf"; "$HERE/deploy.sh" render >/dev/null
-	for f in "$PGCLUSTER_HOME"/render/*/files/nftables*.conf; do nft -c -f "$f" 2>/dev/null || bad "nft rejects $(basename "$(dirname "$(dirname "$f")")")/$(basename "$f")"; done
-	good "nft accepts every rendered rule set"
+	nft_failed=0
+	for f in "$PGCLUSTER_HOME"/render/*/files/nftables*.conf; do
+		if ! "${nft_cmd[@]}" -c -f "$f" 2>/dev/null; then
+			bad "nft rejects $(basename "$(dirname "$(dirname "$f")")")/$(basename "$f")"; nft_failed=$((nft_failed + 1))
+		fi
+	done
+	[ "$nft_failed" -eq 0 ] && good "nft accepts every rendered rule set"
+elif [ "${CLUSTER_KIT_REQUIRE_NFT:-0}" = 1 ]; then
+	bad "nft syntax validation could not run (needs nft and root) but CLUSTER_KIT_REQUIRE_NFT=1"
+else
+	printf 'SKIP  nft syntax validation was NOT run (needs the nft binary and root); the rule sets are unchecked here\n'
 fi
 
 [ "$failed" -eq 0 ] || { printf '\n%s check(s) failed\n' "$failed"; exit 1; }
