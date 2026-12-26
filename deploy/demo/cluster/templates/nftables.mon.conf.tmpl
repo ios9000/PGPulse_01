@@ -1,0 +1,39 @@
+#!/usr/sbin/nft -f
+# Host firewall for mon-01. Rendered by deploy.sh.
+# Default drop in both directions. IPv6 is dropped except on loopback.
+flush ruleset
+
+table inet pgcluster {
+	chain input {
+		type filter hook input priority filter; policy drop;
+		ct state established,related accept
+		ct state invalid drop
+		iif "lo" accept
+		ip saddr { @@PG01_IP@@, @@PG02_IP@@ } icmp type echo-request accept
+		udp sport 67 udp dport 68 accept comment "DHCP lease renewal"
+		ip saddr { @@ADMIN_ELEMENTS@@ } tcp dport 22 accept comment "SSH from the admin allowlist only"
+		ip saddr { @@PG01_IP@@, @@PG02_IP@@ } tcp dport { 2379, 2380 } accept comment "etcd client and peer"
+		ip saddr { @@PG01_IP@@, @@PG02_IP@@ } tcp dport 3128 accept comment "package proxy"
+		ip saddr { @@PG01_IP@@, @@PG02_IP@@ } tcp dport 6514 accept comment "log receiver (TLS)"
+		ip saddr { @@PG01_IP@@, @@PG02_IP@@ } udp dport 123 accept comment "time server"
+		limit rate 10/minute log prefix "pgcluster-in-drop: "
+		counter drop
+	}
+	chain forward {
+		type filter hook forward priority filter; policy drop;
+	}
+	chain output {
+		type filter hook output priority filter; policy drop;
+		ct state established,related accept
+		oif "lo" accept
+		ip daddr { @@PG01_IP@@, @@PG02_IP@@ } icmp type echo-request accept
+		udp sport 68 udp dport 67 accept comment "DHCP lease renewal"
+		ip daddr { @@PG01_IP@@, @@PG02_IP@@ } tcp dport { 22, 5432, 6432, 8008, 2379, 2380 } accept comment "bastion, HAProxy, health checks, etcd"
+		ip daddr { @@DNS_ELEMENTS@@ } meta l4proto { tcp, udp } th dport 53 accept comment "DNS to the configured resolvers"
+		udp dport 123 accept comment "NTP upstream"
+		meta skuid "proxy" tcp dport { 80, 443 } accept comment "package proxy (squid, domain allowlist)"
+@@BOOTSTRAP_RULES@@
+		limit rate 30/minute log prefix "pgcluster-out-drop: " flags skuid
+		counter drop
+	}
+}

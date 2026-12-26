@@ -1,0 +1,12 @@
+# Ship every log line from @@NODE_NAME@@ to mon-01 over TLS. Rendered by deploy.sh.
+global(
+  DefaultNetstreamDriverCAFile="/etc/pgcluster/tls-syslog/ca.crt"
+  DefaultNetstreamDriverCertFile="/etc/pgcluster/tls-syslog/node.crt"
+  DefaultNetstreamDriverKeyFile="/etc/pgcluster/tls-syslog/node.key"
+)
+action(
+  type="omfwd" target="@@MON_IP@@" port="6514" protocol="tcp"
+  StreamDriver="gtls" StreamDriverMode="1" StreamDriverAuthMode="x509/name" StreamDriverPermittedPeers="mon-01"
+  queue.type="LinkedList" queue.filename="fwd_mon01" queue.maxDiskSpace="256m"
+  queue.saveOnShutdown="on" action.resumeRetryCount="-1"
+)

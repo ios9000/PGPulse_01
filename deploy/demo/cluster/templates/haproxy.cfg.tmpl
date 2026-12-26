@@ -1,0 +1,45 @@
+# HAProxy on mon-01. Rendered by deploy.sh.
+# Health checks ask each node's Patroni REST API over mutual TLS.
+global
+    log /dev/log local0
+    maxconn 500
+    user haproxy
+    group haproxy
+    daemon
+
+defaults
+    log global
+    mode tcp
+    option tcplog
+    retries 2
+    timeout connect 5s
+    timeout client 30m
+    timeout server 30m
+    timeout check 5s
+
+listen stats
+    bind 127.0.0.1:7000
+    mode http
+    stats enable
+    stats uri /
+    stats refresh 5s
+    stats auth admin:@@HAPROXY_STATS_PASS@@
+
+listen primary
+    bind @@MON_IP@@:5000
+    option httpchk
+    http-check send meth GET uri /primary
+    http-check expect status 200
+    default-server inter 3s fall 3 rise 2 on-marked-down shutdown-sessions check port 8008 check-ssl verify required ca-file /etc/haproxy/pgcluster-ca.crt crt /etc/haproxy/pgcluster-client.pem
+    server pg-01 @@PG01_IP@@:6432
+    server pg-02 @@PG02_IP@@:6432
+
+listen replicas
+    bind @@MON_IP@@:5001
+    balance roundrobin
+    option httpchk
+    http-check send meth GET uri /replica
+    http-check expect status 200
+    default-server inter 3s fall 3 rise 2 on-marked-down shutdown-sessions check port 8008 check-ssl verify required ca-file /etc/haproxy/pgcluster-ca.crt crt /etc/haproxy/pgcluster-client.pem
+    server pg-01 @@PG01_IP@@:6432
+    server pg-02 @@PG02_IP@@:6432

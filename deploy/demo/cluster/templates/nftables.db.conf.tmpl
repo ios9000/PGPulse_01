@@ -1,0 +1,38 @@
+#!/usr/sbin/nft -f
+# Host firewall for a database node (@@NODE_NAME@@). Rendered by deploy.sh.
+# Default drop in both directions. IPv6 is dropped except on loopback.
+flush ruleset
+
+table inet pgcluster {
+	chain input {
+		type filter hook input priority filter; policy drop;
+		ct state established,related accept
+		ct state invalid drop
+		iif "lo" accept
+		ip saddr { @@PEER_IP@@, @@MON_IP@@ } icmp type echo-request accept
+		udp sport 67 udp dport 68 accept comment "DHCP lease renewal"
+		ip saddr @@MON_IP@@ tcp dport 22 accept comment "SSH from the bastion only"
+		ip saddr { @@PEER_IP@@, @@MON_IP@@ } tcp dport { 5432, 8008 } accept comment "PostgreSQL, Patroni REST"
+		ip saddr @@MON_IP@@ tcp dport 6432 accept comment "PgBouncer from HAProxy and PGPulse"
+		ip saddr { @@PEER_IP@@, @@MON_IP@@ } tcp dport { 2379, 2380 } accept comment "etcd client and peer"
+		limit rate 10/minute log prefix "pgcluster-in-drop: "
+		counter drop
+	}
+	chain forward {
+		type filter hook forward priority filter; policy drop;
+	}
+	chain output {
+		type filter hook output priority filter; policy drop;
+		ct state established,related accept
+		oif "lo" accept
+		ip daddr { @@PEER_IP@@, @@MON_IP@@ } icmp type echo-request accept
+		udp sport 68 udp dport 67 accept comment "DHCP lease renewal"
+		ip daddr @@PEER_IP@@ tcp dport { 5432, 8008, 2379, 2380 } accept comment "replication, Patroni, etcd"
+		ip daddr @@MON_IP@@ tcp dport { 2379, 2380 } accept comment "etcd member on mon-01"
+		ip daddr @@MON_IP@@ tcp dport 3128 accept comment "package proxy"
+		ip daddr @@MON_IP@@ tcp dport 6514 accept comment "log shipping (TLS)"
+		ip daddr @@MON_IP@@ udp dport 123 accept comment "time"
+		limit rate 30/minute log prefix "pgcluster-out-drop: " flags skuid
+		counter drop
+	}
+}

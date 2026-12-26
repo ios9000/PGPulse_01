@@ -55,6 +55,23 @@ jobs:
           go build ./cmd/pgpulse-server/
           go build ./cmd/pgpulse-agent/
 
+  # Guards the hardened cluster kit (deploy/demo/cluster): fails when a template
+  # or script change would expose a service, weaken authentication or commit a secret.
+  cluster-kit:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Install nft for rule set validation
+        run: command -v nft >/dev/null || (sudo apt-get update -qq && sudo apt-get install -y -qq nftables)
+
+      - name: Check cluster templates and scripts
+        env:
+          CLUSTER_KIT_REQUIRE_NFT: "1"
+        run: deploy/demo/cluster/ci/check-templates.sh
+
   # Fails on a known vulnerability that PGPulse code can reach (govulncheck
   # exits 3 for those only; imported-but-uncalled ones are listed, not failed).
   # A finding in the standard library means the `toolchain` line in go.mod

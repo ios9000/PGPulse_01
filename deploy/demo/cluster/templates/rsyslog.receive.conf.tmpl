@@ -1,0 +1,16 @@
+# Receive logs from the database nodes over TLS on mon-01. Rendered by deploy.sh.
+global(
+  DefaultNetstreamDriverCAFile="/etc/pgcluster/tls-syslog/ca.crt"
+  DefaultNetstreamDriverCertFile="/etc/pgcluster/tls-syslog/node.crt"
+  DefaultNetstreamDriverKeyFile="/etc/pgcluster/tls-syslog/node.key"
+)
+# Only the two database nodes may send: the sender's certificate must be issued
+# by the cluster CA and carry one of these names in its subjectAltName.
+module(load="imtcp" StreamDriver.Name="gtls" StreamDriver.Mode="1" StreamDriver.AuthMode="x509/name"
+       PermittedPeer=["pg-01", "pg-02"])
+# secpath-replace: a host name from the message can never leave /var/log/remote.
+template(name="PgclusterRemote" type="string" string="/var/log/remote/%HOSTNAME:::secpath-replace%/syslog.log")
+ruleset(name="pgcluster_remote") {
+  action(type="omfile" dynaFile="PgclusterRemote")
+}
+input(type="imtcp" port="6514" address="@@MON_IP@@" ruleset="pgcluster_remote")

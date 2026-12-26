@@ -1,0 +1,15 @@
+# Package proxy on mon-01. Rendered by deploy.sh.
+# Only the cluster may use it, and only for the listed package hosts.
+http_port @@MON_IP@@:3128
+acl cluster src @@PG01_IP@@/32 @@PG02_IP@@/32 @@MON_IP@@/32 127.0.0.1/32
+acl package_hosts dstdomain @@PROXY_ALLOW_DOMAINS@@
+acl web_ports port 80 443
+acl tls_port port 443
+acl CONNECT method CONNECT
+http_access deny !web_ports
+http_access deny CONNECT !tls_port
+http_access allow cluster package_hosts
+http_access deny all
+cache deny all
+forwarded_for delete
+access_log syslog:local1.info

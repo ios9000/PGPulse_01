@@ -1,0 +1,29 @@
+# Hardened Patroni demo cluster: non-secret settings.
+#
+# Copy this file to ~/.pgpulse-cluster/cluster.conf (outside any git working
+# tree) and edit it there. It is sourced by bash. Do not commit the edited copy.
+
+CLUSTER_NAME="pgpulse-demo"      # Patroni scope and etcd cluster token
+PG_VERSION="16"
+
+# The only account that may log in over SSH. It must already exist on every VM
+# with your public key in ~/.ssh/authorized_keys and with sudo rights.
+ADMIN_USER="pgops"
+
+# Addresses that may open SSH to mon-01. IPv4 CIDRs, space separated.
+# Anything wider than /16 is refused. 0.0.0.0/0 is refused.
+ADMIN_CIDRS="203.0.113.10/32"
+
+# How your workstation reaches mon-01 (public address or VPN name).
+MON_SSH_HOST="mon-01.example.net"
+
+# Private addresses on the cluster segment. IPv4 only.
+PG01_IP="10.20.0.11"
+PG02_IP="10.20.0.12"
+MON_IP="10.20.0.10"
+
+# Resolvers mon-01 may query (IPv4, space separated). Database nodes get no DNS.
+DNS_SERVERS="10.20.0.2"
+
+# Hosts the package proxy on mon-01 may reach. Squid dstdomain syntax.
+PROXY_ALLOW_DOMAINS=".ubuntu.com apt.postgresql.org github.com objects.githubusercontent.com release-assets.githubusercontent.com"
