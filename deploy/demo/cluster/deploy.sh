@@ -1,0 +1,217 @@
+#!/usr/bin/env bash
+# shellcheck disable=SC2034,SC2029
+# (template variables are read through indirect expansion in render(); commands
+# given to ssh are meant to expand on this side)
+#
+# Deploy the hardened Patroni demo cluster from the operator's workstation.
+#
+#   deploy.sh check                 validate cluster.conf and the secrets
+#   deploy.sh render                render every config into ~/.pgpulse-cluster/render
+#   deploy.sh exposure-plan         show the firewall and SSH rules and their approval code
+#   deploy.sh all --approve CODE    deploy the three VMs, then run the verification
+#   deploy.sh verify                run the verification and the negative tests again
+#   deploy.sh audit                 print the detection baseline of every node
+#   deploy.sh step NODE STEP [ARG]  run one node.sh step (see node.sh)
+#
+# Exposure rules (firewall and SSH) are applied only when the approval code of
+# exactly these rules was given once with --approve. A changed rule set has a
+# new code. Approvals are recorded in ~/.pgpulse-cluster/approvals.log.
+set -euo pipefail
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=common.sh
+. "$HERE/common.sh"
+
+SSH_OPTS=(-o StrictHostKeyChecking=accept-new -o ConnectTimeout=15 -o ServerAliveInterval=30)
+[ -n "${PGCLUSTER_SSH_KEY:-}" ] && SSH_OPTS+=(-i "$PGCLUSTER_SSH_KEY")
+
+join_by() { local sep="$1"; shift; local out="" x; for x in "$@"; do out+="${out:+$sep}$x"; done; printf '%s' "$out"; }
+
+load_secrets() {
+	local f
+	for f in ca.crt ca.key passwords.conf mon-01.crt mon-01.key pg-01.crt pg-01.key pg-02.crt pg-02.key; do
+		[ -s "$SECRETS_DIR/$f" ] || die "missing $SECRETS_DIR/$f (run pki.sh first)"
+	done
+	# shellcheck disable=SC1091
+	. "$SECRETS_DIR/passwords.conf"
+	local v
+	for v in PG_SUPERUSER_PASS PG_REPL_PASS PATRONI_REST_PASS ETCD_ROOT_PASS ETCD_PATRONI_PASS APP_PASS MONITOR_PASS HAPROXY_STATS_PASS; do
+		[[ "${!v:-}" =~ ^[0-9a-f]{32,}$ ]] || die "$v in passwords.conf is missing or not a generated value"
+	done
+}
+
+# render TEMPLATE OUTPUT: replace @@NAME@@ tokens; fail if one is left over.
+TOKENS=(CLUSTER_NAME PG_VERSION ADMIN_USER PG01_IP PG02_IP MON_IP NODE_NAME NODE_IP PEER_IP
+	ADMIN_ELEMENTS DNS_ELEMENTS BOOTSTRAP_RULES SSH_TCP_FORWARDING PROXY_ALLOW_DOMAINS
+	PG_SUPERUSER_PASS PG_REPL_PASS PATRONI_REST_PASS ETCD_PATRONI_PASS APP_PASS MONITOR_PASS HAPROXY_STATS_PASS)
+render() {
+	local content name
+	content="$(cat "$HERE/templates/$1"; printf x)"; content="${content%x}"
+	for name in "${TOKENS[@]}"; do content="${content//@@$name@@/${!name:-}}"; done
+	[[ "$content" != *@@* ]] || die "template $1 has an unknown token"
+	printf '%s' "$content" >"$2"
+}
+
+render_node() {
+	local node="$1" out="$RENDER_DIR/$1"
+	NODE_NAME="$node"; NODE_IP="$(node_ip "$node")"; BOOTSTRAP_RULES=""
+	mkdir -p "$out/files" "$out/tls"
+	cp "$SECRETS_DIR/ca.crt" "$out/tls/ca.crt"
+	cp "$SECRETS_DIR/$node.crt" "$out/tls/node.crt"
+	cp "$SECRETS_DIR/$node.key" "$out/tls/node.key"
+	cp "$HERE/node.sh" "$out/node.sh"
+	{
+		printf 'NODE_NAME=%q\nNODE_IP=%q\nCLUSTER_NAME=%q\nPG_VERSION=%q\nADMIN_USER=%q\n' "$NODE_NAME" "$NODE_IP" "$CLUSTER_NAME" "$PG_VERSION" "$ADMIN_USER"
+		printf 'PG01_IP=%q\nPG02_IP=%q\nMON_IP=%q\n' "$PG01_IP" "$PG02_IP" "$MON_IP"
+	} >"$out/node.conf"
+	if [ "$node" = mon-01 ]; then
+		SSH_TCP_FORWARDING=yes   # the bastion forwards SSH and the UI tunnels
+		printf 'ROLE=mon\n' >>"$out/node.conf"
+		printf 'ETCD_ROOT_PASS=%q\nETCD_PATRONI_PASS=%q\nAPP_PASS=%q\nMONITOR_PASS=%q\n' \
+			"$ETCD_ROOT_PASS" "$ETCD_PATRONI_PASS" "$APP_PASS" "$MONITOR_PASS" >"$out/secrets.conf"
+		render nftables.mon.conf.tmpl "$out/files/nftables.conf"
+		BOOTSTRAP_RULES=$'\t\tmeta skuid "_apt" tcp dport { 80, 443 } accept comment "BOOTSTRAP ONLY: apt before the proxy exists"'
+		render nftables.mon.conf.tmpl "$out/files/nftables.bootstrap.conf"
+		render haproxy.cfg.tmpl "$out/files/haproxy.cfg"
+		render squid.conf.tmpl "$out/files/squid.conf"
+		render rsyslog.receive.conf.tmpl "$out/files/rsyslog.conf"
+		render chrony.mon.conf.tmpl "$out/files/chrony.conf"
+	else
+		SSH_TCP_FORWARDING=no
+		if [ "$node" = pg-01 ]; then PEER_IP="$PG02_IP"; else PEER_IP="$PG01_IP"; fi
+		printf 'ROLE=db\nPEER_IP=%q\n' "$PEER_IP" >>"$out/node.conf"
+		printf 'ETCD_PATRONI_PASS=%q\nPATRONI_REST_PASS=%q\nAPP_PASS=%q\nMONITOR_PASS=%q\n' \
+			"$ETCD_PATRONI_PASS" "$PATRONI_REST_PASS" "$APP_PASS" "$MONITOR_PASS" >"$out/secrets.conf"
+		render nftables.db.conf.tmpl "$out/files/nftables.conf"
+		render patroni.yml.tmpl "$out/files/patroni.yml"
+		render patroni.service.tmpl "$out/files/patroni.service"
+		render pgbouncer.ini.tmpl "$out/files/pgbouncer.ini"
+		render pgbouncer.userlist.tmpl "$out/files/userlist.txt"
+		render rsyslog.forward.conf.tmpl "$out/files/rsyslog.conf"
+		render chrony.db.sources.tmpl "$out/files/chrony.sources"
+	fi
+	render sshd.conf.tmpl "$out/files/sshd.conf"
+	render etcd.default.tmpl "$out/files/etcd.default"
+}
+
+render_all() {
+	load_conf; load_secrets
+	umask 077
+	rm -rf "$RENDER_DIR"; mkdir -p "$RENDER_DIR"
+	# shellcheck disable=SC2086
+	ADMIN_ELEMENTS="$(join_by ', ' $ADMIN_CIDRS)"
+	# shellcheck disable=SC2086
+	DNS_ELEMENTS="$(join_by ', ' $DNS_SERVERS)"
+	local node
+	for node in "${NODES[@]}"; do render_node "$node"; done
+}
+
+exposure_files() {
+	local node
+	for node in "${NODES[@]}"; do
+		printf '%s\n' "$RENDER_DIR/$node/files/nftables.conf" "$RENDER_DIR/$node/files/sshd.conf"
+	done
+	printf '%s\n' "$RENDER_DIR/mon-01/files/nftables.bootstrap.conf"
+}
+exposure_code() { exposure_files | xargs cat | sha256sum | cut -c1-12; }
+
+exposure_plan() {
+	local f
+	while read -r f; do printf '\n######## %s\n' "${f#"$RENDER_DIR"/}"; cat "$f"; done < <(exposure_files)
+	printf '\nApproval code for exactly these rules: %s\n' "$(exposure_code)"
+}
+
+require_approval() {
+	local code given="${1:-}" log="$STATE_DIR/approvals.log"
+	code="$(exposure_code)"
+	if [ -f "$log" ] && grep -q " $code " "$log"; then return 0; fi
+	if [ "$given" != "$code" ]; then
+		exposure_plan
+		die "these firewall and SSH rules are not approved yet; review them above and re-run with --approve $code"
+	fi
+	printf '%s %s approved-by=%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$code" "$(id -un)" >>"$log"
+	info "exposure rules $code approved and recorded in $log"
+}
+
+ssh_node() {
+	local node="$1"; shift
+	local tty=(); [ -t 0 ] && tty=(-t)
+	if [ "$node" = mon-01 ]; then
+		ssh "${SSH_OPTS[@]}" "${tty[@]}" "$ADMIN_USER@$MON_SSH_HOST" "$@"
+	else
+		ssh "${SSH_OPTS[@]}" "${tty[@]}" -J "$ADMIN_USER@$MON_SSH_HOST" "$ADMIN_USER@$(node_ip "$node")" "$@"
+	fi
+}
+
+ship() {
+	local node="$1"
+	info "$node: copying the bundle"
+	tar -C "$RENDER_DIR/$node" -cf - . | ssh_node "$node" \
+		'umask 077 && rm -rf ~/pgcluster-bundle && mkdir ~/pgcluster-bundle && tar -C ~/pgcluster-bundle -xf -'
+	ssh_node "$node" 'sudo bash ~/pgcluster-bundle/node.sh install-bundle'
+}
+
+step() {
+	local node="$1"; shift
+	info "$node: $*"
+	ssh_node "$node" "sudo bash /opt/pgcluster/bundle/node.sh $*"
+}
+
+deploy_all() {
+	local node
+	render_all
+	require_approval "${APPROVE:-}"
+
+	ship mon-01
+	for s in ssh "firewall bootstrap" packages tls proxy time logs "firewall final"; do step mon-01 "$s"; done
+	for node in pg-01 pg-02; do
+		ship "$node"
+		for s in ssh "firewall final" packages tls time logs; do step "$node" "$s"; done
+	done
+
+	for node in "${NODES[@]}"; do step "$node" etcd; done
+	step mon-01 etcd-wait
+	step mon-01 etcd-auth
+
+	step pg-01 patroni
+	step pg-01 "patroni-wait primary"
+	step pg-02 patroni
+	step pg-02 "patroni-wait replica"
+	step pg-01 pg-roles
+	for node in pg-01 pg-02; do step "$node" pgbouncer; done
+	step mon-01 haproxy
+	verify_all
+}
+
+verify_all() {
+	local token node
+	token="pgcluster-verify-$(date +%s)-$RANDOM"
+	for node in pg-01 pg-02; do step "$node" "verify $token"; done
+	step mon-01 "verify $token"
+	info "verification passed on all three nodes"
+}
+
+cmd="${1:-}"; [ $# -gt 0 ] && shift
+APPROVE=""
+args=()
+while [ $# -gt 0 ]; do
+	case "$1" in
+		--approve) APPROVE="${2:-}"; shift 2;;
+		*) args+=("$1"); shift;;
+	esac
+done
+
+case "$cmd" in
+	check)         load_conf; load_secrets; info "configuration and secrets are complete";;
+	render)        render_all; info "rendered into $RENDER_DIR (contains secrets)";;
+	exposure-plan) render_all; exposure_plan;;
+	all)           deploy_all;;
+	verify)        render_all; verify_all;;
+	audit)         load_conf; for node in "${NODES[@]}"; do step "$node" audit; done;;
+	step)
+		[ "${#args[@]}" -ge 2 ] || die "usage: deploy.sh step NODE STEP [ARG]"
+		[[ "${args[*]:1}" =~ ^[a-z0-9\ -]+$ ]] || die "step and its argument may hold only lowercase letters, digits and dashes"
+		render_all
+		case "${args[1]}" in firewall|ssh|install-bundle) require_approval "$APPROVE";; esac
+		step "${args[0]}" "${args[*]:1}";;
+	*) sed -n '6,18p' "$0"; exit 2;;
+esac

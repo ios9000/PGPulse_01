@@ -1,0 +1,18 @@
+# SSH hardening for the cluster (@@NODE_NAME@@). Rendered by deploy.sh.
+# Installed as /etc/ssh/sshd_config.d/00-pgcluster.conf; sshd uses the first
+# value it reads for each keyword, so this file wins over later drop-ins.
+PermitRootLogin no
+PasswordAuthentication no
+KbdInteractiveAuthentication no
+PubkeyAuthentication yes
+AuthenticationMethods publickey
+PermitEmptyPasswords no
+AllowUsers @@ADMIN_USER@@
+DenyUsers root postgres etcd haproxy proxy syslog pgbouncer
+AllowAgentForwarding no
+X11Forwarding no
+PermitTunnel no
+AllowTcpForwarding @@SSH_TCP_FORWARDING@@
+MaxAuthTries 3
+LoginGraceTime 30
+LogLevel VERBOSE

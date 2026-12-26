@@ -1,0 +1,96 @@
+# Patroni on @@NODE_NAME@@. Rendered by deploy.sh; installed as /etc/patroni/config.yml (0600 postgres).
+scope: @@CLUSTER_NAME@@
+namespace: /service/
+name: @@NODE_NAME@@
+
+restapi:
+  listen: @@NODE_IP@@:8008
+  connect_address: @@NODE_IP@@:8008
+  certfile: /etc/pgcluster/tls-postgres/node.crt
+  keyfile: /etc/pgcluster/tls-postgres/node.key
+  cafile: /etc/pgcluster/tls-postgres/ca.crt
+  verify_client: required
+  authentication:
+    username: patroni
+    password: "@@PATRONI_REST_PASS@@"
+  allowlist:
+    - @@PG01_IP@@
+    - @@PG02_IP@@
+    - @@MON_IP@@
+  allowlist_include_members: true
+
+ctl:
+  certfile: /etc/pgcluster/tls-postgres/node.crt
+  keyfile: /etc/pgcluster/tls-postgres/node.key
+  cacert: /etc/pgcluster/tls-postgres/ca.crt
+
+etcd3:
+  hosts:
+    - @@PG01_IP@@:2379
+    - @@PG02_IP@@:2379
+    - @@MON_IP@@:2379
+  protocol: https
+  cacert: /etc/pgcluster/tls-postgres/ca.crt
+  cert: /etc/pgcluster/tls-postgres/node.crt
+  key: /etc/pgcluster/tls-postgres/node.key
+  username: patroni
+  password: "@@ETCD_PATRONI_PASS@@"
+
+bootstrap:
+  dcs:
+    ttl: 30
+    loop_wait: 10
+    retry_timeout: 10
+    maximum_lag_on_failover: 1048576
+    postgresql:
+      use_pg_rewind: true
+      parameters:
+        wal_level: replica
+        hot_standby: "on"
+        max_wal_senders: 10
+        max_replication_slots: 10
+        password_encryption: scram-sha-256
+        shared_preload_libraries: pg_stat_statements
+        log_connections: "on"
+        log_disconnections: "on"
+  initdb:
+    - encoding: UTF8
+    - data-checksums
+    - auth-host: scram-sha-256
+    - auth-local: peer
+
+postgresql:
+  listen: 127.0.0.1,@@NODE_IP@@:5432
+  connect_address: @@NODE_IP@@:5432
+  use_unix_socket: true
+  data_dir: /var/lib/postgresql/@@PG_VERSION@@/pgcluster
+  bin_dir: /usr/lib/postgresql/@@PG_VERSION@@/bin
+  pgpass: /var/lib/postgresql/.pgpass_patroni
+  authentication:
+    superuser:
+      username: postgres
+      password: "@@PG_SUPERUSER_PASS@@"
+    replication:
+      username: replicator
+      password: "@@PG_REPL_PASS@@"
+      sslmode: verify-ca
+      sslrootcert: /etc/pgcluster/tls-postgres/ca.crt
+  parameters:
+    ssl: "on"
+    ssl_cert_file: /etc/pgcluster/tls-postgres/node.crt
+    ssl_key_file: /etc/pgcluster/tls-postgres/node.key
+    ssl_ca_file: /etc/pgcluster/tls-postgres/ca.crt
+    ssl_min_protocol_version: TLSv1.2
+  pg_hba:
+    - local all all peer
+    - hostssl all all 127.0.0.1/32 scram-sha-256
+    - hostssl replication replicator @@PG01_IP@@/32 scram-sha-256
+    - hostssl replication replicator @@PG02_IP@@/32 scram-sha-256
+    - hostssl all all @@PG01_IP@@/32 scram-sha-256
+    - hostssl all all @@PG02_IP@@/32 scram-sha-256
+    - hostssl all all @@MON_IP@@/32 scram-sha-256
+
+tags:
+  nofailover: false
+  noloadbalance: false
+  clonefrom: false

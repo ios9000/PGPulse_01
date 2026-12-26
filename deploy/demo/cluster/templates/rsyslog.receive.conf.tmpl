@@ -1,0 +1,12 @@
+# Receive logs from the database nodes over TLS on mon-01. Rendered by deploy.sh.
+global(
+  DefaultNetstreamDriverCAFile="/etc/pgcluster/tls-syslog/ca.crt"
+  DefaultNetstreamDriverCertFile="/etc/pgcluster/tls-syslog/node.crt"
+  DefaultNetstreamDriverKeyFile="/etc/pgcluster/tls-syslog/node.key"
+)
+module(load="imtcp" StreamDriver.Name="gtls" StreamDriver.Mode="1" StreamDriver.AuthMode="x509/certvalid")
+template(name="PgclusterRemote" type="string" string="/var/log/remote/%HOSTNAME%/syslog.log")
+ruleset(name="pgcluster_remote") {
+  action(type="omfile" dynaFile="PgclusterRemote")
+}
+input(type="imtcp" port="6514" address="@@MON_IP@@" ruleset="pgcluster_remote")

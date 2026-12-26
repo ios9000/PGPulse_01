@@ -1,0 +1,21 @@
+# etcd member @@NODE_NAME@@. Rendered by deploy.sh; installed as /etc/default/etcd.
+# TLS with client certificates on the client port, mutual TLS between peers,
+# v2 API off. Authentication and roles are switched on by "node.sh etcd-auth".
+ETCD_NAME="@@NODE_NAME@@"
+ETCD_DATA_DIR="/var/lib/etcd/pgcluster"
+ETCD_LISTEN_PEER_URLS="https://@@NODE_IP@@:2380"
+ETCD_LISTEN_CLIENT_URLS="https://@@NODE_IP@@:2379"
+ETCD_INITIAL_ADVERTISE_PEER_URLS="https://@@NODE_IP@@:2380"
+ETCD_ADVERTISE_CLIENT_URLS="https://@@NODE_IP@@:2379"
+ETCD_INITIAL_CLUSTER="pg-01=https://@@PG01_IP@@:2380,pg-02=https://@@PG02_IP@@:2380,mon-01=https://@@MON_IP@@:2380"
+ETCD_INITIAL_CLUSTER_STATE="new"
+ETCD_INITIAL_CLUSTER_TOKEN="@@CLUSTER_NAME@@"
+ETCD_CERT_FILE="/etc/etcd/tls/node.crt"
+ETCD_KEY_FILE="/etc/etcd/tls/node.key"
+ETCD_TRUSTED_CA_FILE="/etc/etcd/tls/ca.crt"
+ETCD_CLIENT_CERT_AUTH=true
+ETCD_PEER_CERT_FILE="/etc/etcd/tls/node.crt"
+ETCD_PEER_KEY_FILE="/etc/etcd/tls/node.key"
+ETCD_PEER_TRUSTED_CA_FILE="/etc/etcd/tls/ca.crt"
+ETCD_PEER_CLIENT_CERT_AUTH=true
+ETCD_ENABLE_V2=false

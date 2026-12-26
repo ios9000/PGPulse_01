@@ -1,0 +1,84 @@
+#!/usr/bin/env bash
+# CI guard for the hardened cluster kit: fails when a template or script change
+# would expose a service, weaken authentication or put a secret in the repository.
+# Runs without any VM: static rules, then a render with throwaway secrets.
+set -euo pipefail
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+T="$HERE/templates"
+failed=0
+bad()  { printf 'FAIL  %s\n' "$*"; failed=$((failed + 1)); }
+good() { printf 'ok    %s\n' "$*"; }
+must_have() { if grep -Eq -- "$2" "$1"; then good "$(basename "$1"): $3"; else bad "$(basename "$1"): missing: $3"; fi; }
+must_not()  { if grep -Eqr -- "$2" "$1"; then bad "$3: $(grep -Ern -- "$2" "$1" | head -3 | tr '\n' ' ')"; else good "$3"; fi; }
+
+# --- scripts parse and lint
+for f in "$HERE"/*.sh "$HERE"/ci/*.sh; do bash -n "$f" || bad "$(basename "$f") does not parse"; done
+if command -v shellcheck >/dev/null; then
+	if (cd "$HERE" && shellcheck -x ./*.sh ci/*.sh); then good "shellcheck"; else bad "shellcheck"; fi
+else
+	printf 'skip  shellcheck is not installed\n'
+fi
+
+# --- no public exposure in any template
+must_not "$T" '(^|[^0-9.])0\.0\.0\.0|\[::\]|(listen|bind|listen_addr|http_port|address)[^#]*[ =:"]\*([: "]|$)' "no template binds to all interfaces"
+must_not "$T" 'http://' "no template uses a plain HTTP URL"
+must_not "$T" '\btrust\b|sslmode[=: ]+(disable|allow|prefer)|hostnossl|^\s*-?\s*host\s' "no trust or non-TLS PostgreSQL access rule"
+must_not "$T" 'verify (none|optional)|verify_client: (none|optional)|insecure|skip.?verify' "no template turns certificate verification off"
+must_not "$T" 'callbacks:|on_start|on_role_change|on_stop|pre_promote|post_bootstrap|post_init|archive_command|restore_command' "no Patroni callback or archive/restore command"
+
+# --- required protections
+for f in "$T"/nftables.*.conf.tmpl; do
+	if [ "$(grep -c 'policy drop;' "$f")" -eq 3 ]; then good "$(basename "$f"): default drop on input, forward and output"
+	else bad "$(basename "$f"): default drop is not set on all three chains"; fi
+	must_not "$f" 'policy accept' "$(basename "$f"): no accept policy"
+	# Every rule that opens a port names who may use it; DHCP renewal, NTP upstream and the squid user are the stated exceptions.
+	open="$(grep -E 'dport.*accept' "$f" | grep -Ev 'ip saddr|ip daddr|meta skuid "proxy"|comment "(DHCP lease renewal|NTP upstream)"' || true)"
+	if [ -z "$open" ]; then good "$(basename "$f"): every port rule names an address"; else bad "$(basename "$f"): port open to any address: $open"; fi
+done
+must_have "$T/nftables.mon.conf.tmpl" 'ip saddr \{ @@ADMIN_ELEMENTS@@ \} tcp dport 22 accept' "SSH only from the admin allowlist"
+must_have "$T/nftables.db.conf.tmpl" 'ip saddr @@MON_IP@@ tcp dport 22 accept' "SSH only from the bastion"
+must_have "$T/etcd.default.tmpl" '^ETCD_CLIENT_CERT_AUTH=true$' "client certificates required"
+must_have "$T/etcd.default.tmpl" '^ETCD_PEER_CLIENT_CERT_AUTH=true$' "mutual TLS between peers"
+must_have "$T/etcd.default.tmpl" '^ETCD_ENABLE_V2=false$' "v2 API off"
+must_have "$T/patroni.yml.tmpl" '^  verify_client: required$' "REST API requires a client certificate"
+must_have "$T/patroni.yml.tmpl" '^  authentication:$' "REST API password for changing calls"
+must_have "$T/patroni.yml.tmpl" '^  allowlist:$' "REST API allowlist"
+must_have "$T/patroni.yml.tmpl" '^  protocol: https$' "etcd over TLS"
+must_have "$T/patroni.yml.tmpl" '^  username: patroni$' "etcd login as the limited role"
+must_have "$T/pgbouncer.ini.tmpl" '^client_tls_sslmode = require$' "TLS required"
+must_have "$T/pgbouncer.ini.tmpl" '^auth_type = scram-sha-256$' "SCRAM authentication"
+must_have "$T/haproxy.cfg.tmpl" 'bind 127\.0\.0\.1:7000' "statistics on loopback only"
+must_have "$T/haproxy.cfg.tmpl" 'stats auth ' "statistics need a password"
+must_have "$T/haproxy.cfg.tmpl" 'check-ssl verify required' "health checks verify the Patroni certificate"
+for kw in 'PermitRootLogin no' 'PasswordAuthentication no' 'KbdInteractiveAuthentication no' 'AllowUsers @@ADMIN_USER@@' 'DenyUsers root postgres'; do
+	must_have "$T/sshd.conf.tmpl" "^$kw" "$kw"
+done
+must_have "$T/squid.conf.tmpl" '^http_access deny all$' "proxy denies everything not allowlisted"
+
+# --- no secrets in the repository copy
+must_not "$HERE" 'BEGIN [A-Z ]*PRIVATE KEY' "no private key in the kit"
+literal="$(grep -Ern -i 'password|stats auth' "$T" | grep -v '@@' | grep -Ev 'password_encryption|PasswordAuthentication|PermitEmptyPasswords|# ' || true)"
+if [ -z "$literal" ]; then good "credentials in templates are tokens only"; else bad "a template holds a literal credential instead of an @@TOKEN@@: $literal"; fi
+for f in cluster.conf passwords.conf; do
+	if [ -z "$(git -C "$HERE" ls-files "*$f" 2>/dev/null)" ]; then good "$f is not committed"; else bad "$f is committed"; fi
+done
+
+# --- render with throwaway secrets; the guards in the scripts must hold
+tmp="$(mktemp -d)"; trap 'rm -rf "$tmp"' EXIT
+export PGCLUSTER_HOME="$tmp/state"; mkdir -p "$PGCLUSTER_HOME"
+cp "$HERE/cluster.conf.example" "$PGCLUSTER_HOME/cluster.conf"
+if "$HERE/pki.sh" >/dev/null && "$HERE/deploy.sh" render >/dev/null; then good "example configuration renders"; else bad "example configuration does not render"; fi
+if [ -n "$(grep -rl '@@' "$PGCLUSTER_HOME"/render/*/files || true)" ]; then bad "a rendered file still holds a token"; else good "no token left in rendered files"; fi
+if [ -n "$(grep -Erl '(^|[^0-9.])0\.0\.0\.0' "$PGCLUSTER_HOME"/render/*/files || true)" ]; then bad "a rendered config binds to all interfaces"; else good "rendered configs bind to the private address or loopback"; fi
+if "$HERE/deploy.sh" all >/dev/null 2>&1; then bad "deploy.sh all ran without an approval code"; else good "deploy.sh all refuses to run without an approval code"; fi
+sed -i 's#^ADMIN_CIDRS=.*#ADMIN_CIDRS="0.0.0.0/0"#' "$PGCLUSTER_HOME/cluster.conf"
+if "$HERE/deploy.sh" check >/dev/null 2>&1; then bad "an open SSH allowlist (0.0.0.0/0) was accepted"; else good "an open SSH allowlist is refused"; fi
+if PGCLUSTER_HOME="$HERE/.state" "$HERE/deploy.sh" check >/dev/null 2>&1; then bad "a state directory inside the repository was accepted"; else good "a state directory inside the repository is refused"; fi
+if command -v nft >/dev/null && [ "$(id -u)" -eq 0 ]; then
+	sed -i 's#^ADMIN_CIDRS=.*#ADMIN_CIDRS="203.0.113.10/32"#' "$PGCLUSTER_HOME/cluster.conf"; "$HERE/deploy.sh" render >/dev/null
+	for f in "$PGCLUSTER_HOME"/render/*/files/nftables*.conf; do nft -c -f "$f" 2>/dev/null || bad "nft rejects $(basename "$(dirname "$(dirname "$f")")")/$(basename "$f")"; done
+	good "nft accepts every rendered rule set"
+fi
+
+[ "$failed" -eq 0 ] || { printf '\n%s check(s) failed\n' "$failed"; exit 1; }
+printf '\nall checks passed\n'
