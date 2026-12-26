@@ -29,6 +29,9 @@ connection_profiles:
 		{name: "plain address without a profile", instance: `
     patroni_url: "http://10.20.0.11:8008"
     patroni_ctl_path: /usr/bin/patronictl`},
+		{name: "address without scheme and without a profile", instance: `
+    patroni_url: "10.20.0.11:8008"
+    patroni_ctl_path: /usr/bin/patronictl`},
 
 		{name: "unknown profile", profiles: profile, instance: `
     patroni_url: "https://10.20.0.11:8008"
@@ -41,14 +44,16 @@ connection_profiles:
     patroni_profile: demo`, want: "must start with https://"},
 		{name: "profile without an address", profiles: profile, instance: `
     patroni_profile: demo`, want: "patroni_url is not"},
-		{name: "address that cannot be parsed", instance: `
-    patroni_url: "http://patroni:hunter2%@10.20.0.11:8008"`, want: "not a valid address"},
+		{name: "password in an address that cannot be parsed", instance: `
+    patroni_url: "http://patroni:hunter2%@10.20.0.11:8008"`, want: "must not contain a user name or password"},
+		{name: "password in an address without scheme", instance: `
+    patroni_url: "patroni:hunter2@10.20.0.11:8008"`, want: "must not contain a user name or password"},
 		{name: "profile with a scheme only", profiles: profile, instance: `
     patroni_url: "https://"
     patroni_profile: demo`, want: "must start with https://"},
 		{name: "profile with an address without scheme", profiles: profile, instance: `
     patroni_url: "10.20.0.11:8008"
-    patroni_profile: demo`, want: "not a valid address"},
+    patroni_profile: demo`, want: "must start with https://"},
 		{name: "password in the address", instance: `
     patroni_url: "http://patroni:hunter2@10.20.0.11:8008"`, want: "must not contain a user name or password"},
 		{name: "profile with patronictl", profiles: profile, instance: `

@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/url"
+	"strings"
 
 	"github.com/ios9000/PGPulse_01/internal/connprofile"
 )
@@ -34,12 +35,9 @@ func validateConnections(cfg *Config) error {
 // validateEndpoint checks one address and the profile it is used with.
 func validateEndpoint(urlKey, rawURL, profileKey, profile string, declared map[string]bool) error {
 	// The address is logged when a connection fails, so it must not carry a
-	// password. The parse error quotes the address, so it is left out.
-	u, err := url.Parse(rawURL)
-	if err != nil {
-		return fmt.Errorf("%s is not a valid address; expected https://host:port", urlKey)
-	}
-	if u.User != nil {
+	// password. "@" is what introduces one, also in an address that is written
+	// without a scheme or cannot be parsed.
+	if strings.Contains(rawURL, "@") {
 		return fmt.Errorf("%s must not contain a user name or password", urlKey)
 	}
 	if profile == "" {
@@ -51,7 +49,7 @@ func validateEndpoint(urlKey, rawURL, profileKey, profile string, declared map[s
 	if rawURL == "" {
 		return fmt.Errorf("%s is set but %s is not", profileKey, urlKey)
 	}
-	if u.Scheme != "https" || u.Host == "" {
+	if u, err := url.Parse(rawURL); err != nil || u.Scheme != "https" || u.Host == "" {
 		return fmt.Errorf("%s must start with https:// because %s is set", urlKey, profileKey)
 	}
 	return nil

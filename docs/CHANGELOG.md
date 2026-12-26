@@ -9,7 +9,7 @@ First of four parts of `docs/specs/hardened-clients.md`. PGPulse can now read a 
 - A warning at startup lists Patroni addresses that use plain HTTP to another host. They keep working.
 
 ### Changed (may stop the server from starting)
-- A `patroni_url` that contains a user name or password, or that is not a valid address, is refused at startup. Patroni does not need the password for reads, and the address is written to the log when a connection fails. Remove the `user:password@` part.
+- A `patroni_url` that contains a user name or password is refused at startup. Patroni does not need the password for reads, and the address is written to the log when a connection fails. Remove the `user:password@` part.
 
 ### Fixed
 - One member tag with a value that is not text, such as `clonefrom: true`, made PGPulse drop Patroni's whole answer, so the instance had no Patroni metrics.
