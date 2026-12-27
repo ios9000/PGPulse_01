@@ -61,6 +61,23 @@ jobs:
           npm ci
           npm run build
 
+      # The server for PGPULSE_SERVER_BIN of the same script, with the web pages
+      # inside. The changed file is put back first, because Go records in the
+      # binary whether the checkout was clean.
+      - name: Build server for download (linux/amd64)
+        if: github.event_name != 'pull_request'
+        env:
+          CGO_ENABLED: "0"
+          GOOS: linux
+          GOARCH: amd64
+        run: |
+          git checkout -- web/tsconfig.tsbuildinfo
+          mkdir -p "$RUNNER_TEMP/server"
+          go build -trimpath -ldflags "-s -w" -o "$RUNNER_TEMP/server/pgpulse-server" ./cmd/pgpulse-server
+          sum="$(sha256sum <"$RUNNER_TEMP/server/pgpulse-server" | cut -d' ' -f1)"
+          printf '\n### pgpulse-server for linux/amd64\n\n| | |\n|---|---|\n| Commit | `%s` |\n| SHA-256 | `%s` |\n' \
+            "$GITHUB_SHA" "$sum" | tee -a "$GITHUB_STEP_SUMMARY"
+
       - name: Lint
         uses: golangci/golangci-lint-action@v7
         with:
@@ -80,6 +97,14 @@ jobs:
         with:
           name: pgpulse-agent-linux-amd64
           path: ${{ runner.temp }}/agent/pgpulse-agent
+          if-no-files-found: error
+
+      - name: Upload server
+        if: github.event_name != 'pull_request'
+        uses: actions/upload-artifact@v4
+        with:
+          name: pgpulse-server-linux-amd64
+          path: ${{ runner.temp }}/server/pgpulse-server
           if-no-files-found: error
 
   # Guards the hardened cluster kit (deploy/demo/cluster): fails when a template

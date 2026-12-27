@@ -4,7 +4,7 @@
 #
 # Steps: install-bundle | ssh | firewall bootstrap|final | packages | tls | proxy
 #        | etcd-install | time | logs | etcd | etcd-wait | etcd-auth | patroni
-#        | patroni-wait | pg-roles | pgbouncer | haproxy | agent | pgpulse
+#        | patroni-wait | pg-roles | pgbouncer | haproxy | agent | metric-store | pgpulse
 #        | verify TOKEN | audit
 #
 # Every service step fails closed: it refuses to run unless the firewall is
@@ -81,10 +81,10 @@ install_secret() { # install_secret FILE OWNER: standard input becomes a file on
 	install -m 0600 -o "$2" -g "$2" /dev/stdin "$1"
 }
 
-# A service must not come up at boot before the firewall is loaded.
+# A service must not come up at boot before the firewall is loaded and its address exists.
 bind_to_firewall() {
 	install -d -m 0755 "/etc/systemd/system/$1.service.d"
-	printf '[Unit]\nRequires=nftables.service\nAfter=nftables.service\n' >"/etc/systemd/system/$1.service.d/10-pgcluster-firewall.conf"
+	printf '[Unit]\nRequires=nftables.service\nWants=network-online.target\nAfter=nftables.service network-online.target\n' >"/etc/systemd/system/$1.service.d/10-pgcluster-firewall.conf"
 	chmod 644 "/etc/systemd/system/$1.service.d/10-pgcluster-firewall.conf"
 	systemctl daemon-reload
 }
@@ -136,8 +136,8 @@ step_firewall() {
 		src="$FILES/nftables.bootstrap.conf"
 	fi
 	if ! command -v nft >/dev/null; then
-		# A fresh VM without nft: fetch only this package. Database nodes go through the proxy on mon-01.
-		[ "$ROLE" = db ] && write_apt_proxy
+		# A fresh VM without nft: fetch only this package. The other nodes go through the proxy on mon-01.
+		[ "$ROLE" = mon ] || write_apt_proxy
 		block_service_start; apt-get update -qq; apt-get install -y -qq nftables; unblock_service_start
 	fi
 	[ "$(grep -c 'policy drop' "$src")" -eq 3 ] || die "rendered firewall lacks default drop on all three chains"
@@ -156,6 +156,19 @@ write_apt_proxy() {
 	chmod 644 /etc/apt/apt.conf.d/90pgcluster-proxy
 }
 
+# Ubuntu has no TimescaleDB package; the PostgreSQL project's archive has the Apache-licensed
+# build for its own PostgreSQL packages. The key that signs it comes with postgresql-common.
+add_postgresql_archive() {
+	local key=/usr/share/postgresql-common/pgdg/apt.postgresql.org.asc codename
+	codename="$(. /etc/os-release && printf '%s' "$VERSION_CODENAME")"
+	[ -s "$key" ] || die "postgresql-common brought no key for apt.postgresql.org"
+	printf 'Types: deb\nURIs: https://apt.postgresql.org/pub/repos/apt\nSuites: %s-pgdg\nComponents: main\nSigned-By: %s\n' "$codename" "$key" \
+		>/etc/apt/sources.list.d/pgdg.sources
+	chmod 644 /etc/apt/sources.list.d/pgdg.sources
+	apt-get update -qq -o APT::Update::Error-Mode=any \
+		|| die "cannot read apt.postgresql.org through the package proxy; is it in PROXY_ALLOW_DOMAINS?"
+}
+
 step_packages() {
 	if [ "$ROLE" = mon ]; then require_firewall allow-bootstrap; else require_firewall; write_apt_proxy; fi
 	block_service_start
@@ -167,14 +180,20 @@ step_packages() {
 	local common=(curl openssl chrony rsyslog rsyslog-gnutls logrotate cron)
 	if [ "$ROLE" = mon ]; then
 		apt-get install -y -qq "${common[@]}" squid haproxy "postgresql-client-$PG_VERSION"
+	elif [ "$ROLE" = store ]; then
+		apt-get install -y -qq "${common[@]}" postgresql-common
+		add_postgresql_archive
+		apt-get install -y -qq "postgresql-$PG_VERSION" "postgresql-$PG_VERSION-timescaledb"
 	else
 		apt-get install -y -qq "${common[@]}" "postgresql-$PG_VERSION" patroni python3-etcd python3-psycopg2 pgbouncer
 	fi
 	# Nothing runs until its hardened configuration is written by a later step.
 	systemctl disable --now etcd patroni pgbouncer haproxy squid >/dev/null 2>&1 || true
 	unblock_service_start; trap - EXIT
-	service_user etcd      # etcd itself comes from etcd-install, not from a package
-	service_user pgpulse   # the agent on the database nodes, PGPulse's own files on mon-01
+	if [ "$ROLE" != store ]; then
+		service_user etcd      # etcd itself comes from etcd-install, not from a package
+		service_user pgpulse   # the agent on the database nodes, the server on mon-01
+	fi
 	ok "packages and service accounts installed, services held back"
 }
 
@@ -184,12 +203,10 @@ step_tls() {
 	install -m 0600 "$SELF_DIR/tls/node.key" "$TLS/node.key"
 	chmod 711 /etc/pgcluster   # service accounts reach only their own tls-* copy
 	require_tls
-	tls_copy /etc/etcd/tls etcd
 	tls_copy /etc/pgcluster/tls-syslog syslog
-	if [ "$ROLE" = db ]; then
-		tls_copy /etc/pgcluster/tls-postgres postgres
-		tls_copy /etc/pgcluster/tls-agent pgpulse
-	fi
+	if [ "$ROLE" != store ]; then tls_copy /etc/etcd/tls etcd; fi
+	if [ "$ROLE" != mon ]; then tls_copy /etc/pgcluster/tls-postgres postgres; fi
+	if [ "$ROLE" = db ]; then tls_copy /etc/pgcluster/tls-agent pgpulse; fi
 	ok "TLS material installed"
 }
 
@@ -413,10 +430,48 @@ step_agent() {
 	die "the PGPulse agent does not listen on $NODE_IP:9187"
 }
 
-# What a PGPulse server on mon-01 needs to read this cluster. The server itself is installed by hand.
+# PGPulse's own database: a PostgreSQL that is no part of the cluster it watches.
+step_metric_store() {
+	require_role store; require_firewall; require_tls
+	local etc="/etc/postgresql/$PG_VERSION/pgpulse" unit="postgresql@$PG_VERSION-pgpulse" rules _
+	rules="$(grep -Ev '^\s*(#|$)' "$FILES/store.pg_hba.conf" || true)"
+	if [ -z "$rules" ] || ! grep -q '^ssl = on$' "$FILES/store.postgresql.conf" || grep -Eq '\btrust\b|^\s*host(nossl)?\s' <<<"$rules"; then
+		die "rendered metric store configuration lacks TLS or has an open access rule; refusing to start"
+	fi
+	if [ ! -d "$etc" ]; then
+		pg_createcluster "$PG_VERSION" pgpulse --port 5432 -- --data-checksums --encoding=UTF8 --auth-local=peer --auth-host=scram-sha-256 >/dev/null
+	fi
+	install -d -m 0755 -o postgres -g postgres "$etc/conf.d"
+	install -m 0644 -o postgres -g postgres "$FILES/store.postgresql.conf" "$etc/conf.d/pgcluster.conf"
+	grep -q "^include_dir = 'conf.d'" "$etc/postgresql.conf" || printf "include_dir = 'conf.d'\n" >>"$etc/postgresql.conf"
+	install -m 0640 -o postgres -g postgres "$FILES/store.pg_hba.conf" "$etc/pg_hba.conf"
+	bind_to_firewall "$unit"
+	systemctl enable "$unit" >/dev/null 2>&1; systemctl restart "$unit"
+	for _ in $(seq 1 30); do if runuser -u postgres -- pg_isready -q; then break; fi; sleep 1; done
+	export PGPULSE_STORE_PASS
+	runuser -u postgres -- psql -X -v ON_ERROR_STOP=1 -q <<'SQL' || die "the metric store does not accept its setup"
+\getenv store_pass PGPULSE_STORE_PASS
+SELECT 'CREATE ROLE pgpulse LOGIN' WHERE NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'pgpulse') \gexec
+ALTER ROLE pgpulse NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION PASSWORD :'store_pass';
+SELECT 'CREATE DATABASE pgpulse OWNER pgpulse' WHERE NOT EXISTS (SELECT FROM pg_database WHERE datname = 'pgpulse') \gexec
+SQL
+	runuser -u postgres -- psql -Xq -v ON_ERROR_STOP=1 -d pgpulse -c 'SET client_min_messages = warning; CREATE EXTENSION IF NOT EXISTS timescaledb' \
+		|| die "TimescaleDB does not load"
+	# After a package update the database still uses the old version until this runs; it must come first in a session.
+	runuser -u postgres -- psql -Xq -v ON_ERROR_STOP=1 -d pgpulse -c 'ALTER EXTENSION timescaledb UPDATE' >/dev/null 2>&1 \
+		|| die "TimescaleDB does not update to the installed version"
+	ok "metric store running, TimescaleDB $(runuser -u postgres -- psql -XAtd pgpulse -c "select extversion from pg_extension where extname = 'timescaledb'")"
+}
+
+# The PGPulse server, with the certificate and the logins it needs to read this cluster.
 step_pgpulse() {
 	require_role mon; require_firewall; require_tls
-	local crt="$SELF_DIR/tls/pgpulse.crt" d=/etc/pgpulse
+	local crt="$SELF_DIR/tls/pgpulse.crt" d=/etc/pgpulse y="$FILES/pgpulse.yml" _
+	if ! grep -q '^  listen: "127\.0\.0\.1:8989"' "$y" || [ "$(grep -A1 '^auth:$' "$y" | tail -1)" != "  enabled: true" ] \
+		|| ! grep -q '^  initial_admin:' "$y" || grep -Eq 'http://|sslmode=(disable|allow|prefer|require)' "$y"; then
+		die "rendered PGPulse configuration is not loopback-only with sign-in and verified TLS; refusing to start"
+	fi
+	[ -s "$SELF_DIR/pgpulse-server" ] || die "the bundle holds no server binary; run 'deploy.sh all'"
 	openssl verify -CAfile "$TLS/ca.crt" -purpose sslclient "$crt" >/dev/null 2>&1 || die "PGPulse's client certificate does not verify against the cluster CA"
 	openssl verify -CAfile "$TLS/ca.crt" -purpose sslserver "$crt" >/dev/null 2>&1 && die "PGPulse's certificate could also pose as a server; create it again with pki.sh"
 	install -d -m 0750 -o root -g pgpulse "$d" "$d/tls" "$d/secrets"
@@ -424,8 +479,19 @@ step_pgpulse() {
 	install_secret "$d/tls/pgpulse.key" pgpulse <"$SELF_DIR/tls/pgpulse.key"
 	install_secret "$d/secrets/etcd_password" pgpulse <<<"$ETCD_PGPULSE_PASS"
 	install_secret "$d/secrets/pgpass" pgpulse <<<"*:5432:*:pgpulse_monitor:$MONITOR_PASS"
-	install -m 0644 "$FILES/pgpulse-cluster.yml" "$d/pgpulse-cluster.yml"
-	ok "client certificate, secrets and connection settings for PGPulse are in $d"
+	install_secret "$d/secrets/store_pgpass" pgpulse <<<"$STORE_IP:5432:pgpulse:pgpulse:$PGPULSE_STORE_PASS"
+	install_secret "$d/pgpulse.yml" pgpulse <"$y"
+	rm -f "$d/pgpulse-cluster.yml"   # an earlier version of this kit left the settings there
+	install -m 0755 -o root -g root "$SELF_DIR/pgpulse-server" /usr/local/bin/pgpulse-server
+	install -m 0644 "$FILES/pgpulse-server.service" /etc/systemd/system/pgpulse-server.service
+	systemctl daemon-reload
+	systemctl enable pgpulse-server >/dev/null 2>&1; systemctl restart pgpulse-server
+	for _ in $(seq 1 60); do
+		if [ "$(http_code http://127.0.0.1:8989/api/v1/health)" = 200 ]; then ok "PGPulse server started on 127.0.0.1:8989"; return; fi
+		sleep 1
+	done
+	journalctl -u pgpulse-server -n 15 --no-pager -o cat || true
+	die "the PGPulse server does not answer on 127.0.0.1:8989"
 }
 
 # ---------- verification and negative tests ----------
@@ -452,7 +518,7 @@ verify_common() {
 	if [ -z "$wild" ]; then pass "no TCP service listens on all interfaces (sshd excepted, limited by the firewall)"
 	else fail "TCP services listening on all interfaces: $(tr '\n' ' ' <<<"$wild")"; fi
 
-	local t; t="$(sshd -T 2>/dev/null)"
+	local t; t="$(sshd -T 2>/dev/null || true)"
 	if grep -qx 'passwordauthentication no' <<<"$t" && grep -qx 'permitrootlogin no' <<<"$t" \
 		&& grep -qx "allowusers $ADMIN_USER" <<<"$t" && grep -qx 'kbdinteractiveauthentication no' <<<"$t"; then
 		pass "SSH: key only, no root, only $ADMIN_USER"
@@ -467,8 +533,13 @@ verify_common() {
 
 	expect_fail "outbound to a public address on 443 is blocked" tcp_open 1.1.1.1 443
 	expect_fail "outbound to a public address on 9090 is blocked" tcp_open 1.1.1.1 9090
+	# A node that asked mon-01 before mon-01 itself had the time asks again only after minutes, so ask now.
+	chronyc -n burst 4/8 >/dev/null 2>&1 || true
+	chronyc -n waitsync 18 0 0 10 >/dev/null 2>&1 || true
 	expect_ok "clock is synchronised" bash -c 'chronyc -n tracking | grep -q "Leap status *: Normal"'
+}
 
+verify_etcd() {
 	# etcd: every unauthenticated path must be refused.
 	local ep="https://$NODE_IP:2379"
 	expect_fail "etcd refuses plain HTTP" curl -sf --max-time 5 "http://$NODE_IP:2379/version"
@@ -502,6 +573,7 @@ verify_db() {
 	expect_fail "the agent refuses a client without a certificate" curl -sf --max-time 5 --cacert "$TLS/ca.crt" "$agent/health"
 	expect_code 403 "the agent refuses the certificate of a cluster node" --cacert "$TLS/ca.crt" --cert "$TLS/node.crt" --key "$TLS/node.key" "$agent/health"
 	expect_fail "the agent on the other database node cannot be reached from here" tcp_open "$PEER_IP" 9187
+	expect_fail "PGPulse's metric store cannot be reached from here" tcp_open "$STORE_IP" 5432
 
 	local hba="/var/lib/postgresql/$PG_VERSION/pgcluster/pg_hba.conf"
 	local rules
@@ -525,11 +597,30 @@ verify_db() {
 	pass "test log line sent to mon-01"
 }
 
-# With exactly the files a PGPulse server on mon-01 uses: it can read what it needs and change nothing.
+verify_store() {
+	local psql=(runuser -u postgres -- psql -XAt) listen rules roles
+	listen="$(ss -H -tln 'sport = :5432' | awk '{print $4}' | sort -u | tr '\n' ' ')"
+	if [ "$listen" = "$NODE_IP:5432 " ]; then pass "the metric store listens on the private address only"; else fail "the metric store listens on: $listen"; fi
+	rules="$("${psql[@]}" -F ' ' -c "select type, database, user_name, address, auth_method from pg_hba_file_rules order by rule_number" 2>/dev/null || echo unreadable)"
+	if [ "$rules" = "local {all} {postgres}  peer"$'\n'"hostssl {pgpulse} {pgpulse} $MON_IP scram-sha-256" ]; then
+		pass "metric store: one TLS-only network rule, for PGPulse from mon-01, no trust"
+	else fail "metric store: unexpected access rules: $rules"; fi
+	roles="$("${psql[@]}" -c "select string_agg(rolname, ' ' order by rolname) from pg_roles where rolcanlogin" 2>/dev/null || true)"
+	if [ "$roles" = "pgpulse postgres" ] && [ "$("${psql[@]}" -c "select rolsuper from pg_roles where rolname = 'pgpulse'")" = f ]; then
+		pass "metric store: only the roles postgres and pgpulse can log in, pgpulse is no superuser"
+	else fail "metric store: unexpected login roles: $roles"; fi
+	expect_ok "TimescaleDB is loaded and up to date" bash -c "[ \"\$(runuser -u postgres -- psql -XAtd pgpulse -c \"select installed_version = default_version from pg_available_extensions where name = 'timescaledb'\")\" = t ]"
+	expect_fail "the monitored PostgreSQL cannot be reached from here" tcp_open "$PG01_IP" 5432
+	expect_fail "etcd cannot be reached from here" tcp_open "$MON_IP" 2379
+	logger -t pgcluster-verify "$1 $NODE_NAME"
+	pass "test log line sent to mon-01"
+}
+
+# With exactly the files the PGPulse server uses: it can read what it needs and change nothing.
 verify_pgpulse() {
 	local d=/etc/pgpulse f ip
 	local cert=(--cacert "$d/tls/ca.crt" --cert "$d/tls/pgpulse.crt" --key "$d/tls/pgpulse.key")
-	for f in tls/pgpulse.key secrets/etcd_password secrets/pgpass; do
+	for f in pgpulse.yml tls/pgpulse.key secrets/etcd_password secrets/pgpass secrets/store_pgpass; do
 		if [ "$(stat -c '%a %U' "$d/$f" 2>/dev/null)" = "600 pgpulse" ]; then pass "$d/$f is readable by pgpulse only"; else fail "$d/$f has the wrong owner or mode"; fi
 	done
 	for ip in "$PG01_IP" "$PG02_IP"; do
@@ -547,6 +638,46 @@ verify_pgpulse() {
 	expect_fail "PGPulse cannot write a key in etcd" env ETCDCTL_USER="$login" "${e[@]}" put /pgpulse-verify x
 }
 
+verify_pgpulse_server() {
+	local url=http://127.0.0.1:8989 pid listen page
+	pid="$(systemctl show -p MainPID --value pgpulse-server)"
+	if systemctl is-active --quiet pgpulse-server && [ "$(stat -c %U "/proc/$pid" 2>/dev/null)" = pgpulse ]; then
+		pass "the PGPulse server runs, as user pgpulse"
+	else fail "the PGPulse server does not run as user pgpulse"; fi
+	listen="$(ss -H -tln 'sport = :8989' | awk '{print $4}' | sort -u | tr '\n' ' ')"
+	if [ "$listen" = "127.0.0.1:8989 " ]; then pass "the PGPulse server listens on loopback only"; else fail "the PGPulse server listens on: ${listen:-nothing}"; fi
+	expect_fail "the PGPulse server is not reachable on the private address" tcp_open "$MON_IP" 8989
+	expect_code 200 "the PGPulse server is healthy and reaches its metric store" "$url/api/v1/health"
+	expect_code 401 "the PGPulse server refuses a request without a login" "$url/api/v1/instances"
+	expect_code 401 "the PGPulse server refuses a made-up token" -H 'Authorization: Bearer eyJhbGciOiJub25lIn0.eyJyb2xlIjoic3VwZXJfYWRtaW4ifQ.' "$url/api/v1/instances"
+	page="$(curl -s --max-time 5 "$url/" || true)"
+	if [[ "$page" == *'src="/assets/'* ]]; then pass "the PGPulse server has its web pages"; else fail "the PGPulse server has no web pages"; fi
+
+	# The metric store, with the login that the server uses.
+	local dsn="host=$STORE_IP dbname=pgpulse user=pgpulse connect_timeout=5" tls="sslmode=verify-full sslrootcert=/etc/pgpulse/tls/ca.crt"
+	local q=(env PGPASSFILE=/etc/pgpulse/secrets/store_pgpass psql -wXAtc)
+	expect_ok "the metric store accepts PGPulse over verified TLS" "${q[@]}" 'select 1' "$dsn $tls"
+	expect_fail "the metric store refuses a connection without TLS" "${q[@]}" 'select 1' "$dsn sslmode=disable"
+	expect_fail "the metric store refuses a wrong password" env PGPASSWORD=wrong psql -wXAtc 'select 1' "$dsn $tls"
+	expect_fail "the metric store refuses the superuser over the network" env PGPASSWORD="$PGPULSE_STORE_PASS" psql -wXAtc 'select 1' "host=$STORE_IP dbname=postgres user=postgres connect_timeout=5 $tls"
+	if [ "$("${q[@]}" "select count(*) from timescaledb_information.hypertables where hypertable_name = 'metrics'" "$dsn $tls" 2>/dev/null)" = 1 ]; then
+		pass "metrics are stored in a TimescaleDB hypertable"
+	else fail "the metrics table is not a TimescaleDB hypertable"; fi
+
+	# Fresh values of every kind from both nodes. The slowest of them is collected once a minute.
+	local missing="unknown" _
+	info "waiting up to 3 minutes for the first metrics of both nodes"
+	for _ in $(seq 1 36); do
+		missing="$("${q[@]}" "select string_agg(i || ' ' || p, ', ' order by i, p) from unnest(array['pg-01', 'pg-02']) i,
+			unnest(array['pg.', 'os.', 'cluster.patroni.', 'cluster.etcd.']) p where not exists (select from metrics
+			where instance_id = i and starts_with(metric, p) and time > now() - interval '3 minutes')" "$dsn $tls" 2>/dev/null || echo unreadable)"
+		[ -n "$missing" ] || break
+		sleep 5
+	done
+	if [ -z "$missing" ]; then pass "PGPulse collects PostgreSQL, system, Patroni and etcd metrics of both nodes"
+	else fail "PGPulse has no fresh metrics: $missing"; fi
+}
+
 verify_mon() {
 	local token="$1" node
 	expect_fail "HAProxy statistics are not reachable on the private address" tcp_open "$MON_IP" 7000
@@ -560,8 +691,8 @@ verify_mon() {
 	else fail "HAProxy port 5001 does not reach a replica"; fi
 	unset PGPASSWORD
 	verify_pgpulse
-	sleep 5
-	for node in pg-01 pg-02; do
+	verify_pgpulse_server
+	for node in pg-01 pg-02 store-01; do
 		if grep -rqs "$token $node" /var/log/remote/; then pass "log line from $node arrived on mon-01"; else fail "log line from $node did not arrive on mon-01"; fi
 	done
 	local loaded
@@ -574,7 +705,8 @@ step_verify() {
 	[ -n "$token" ] || die "verify needs a token argument"
 	printf '  verification on %s\n' "$NODE_NAME"
 	verify_common
-	if [ "$ROLE" = db ]; then verify_db "$token"; else verify_mon "$token"; fi
+	if [ "$ROLE" != store ]; then verify_etcd; fi
+	case "$ROLE" in db) verify_db "$token";; mon) verify_mon "$token";; store) verify_store "$token";; esac
 	[ "$FAILED" -eq 0 ] || die "$FAILED check(s) failed on $NODE_NAME; do not hand this cluster over"
 	ok "all checks passed on $NODE_NAME"
 }
@@ -590,7 +722,8 @@ step_audit() {
 	find / -xdev \( -name authorized_keys -o -name authorized_keys2 \) -type f -exec sha256sum {} + 2>/dev/null || true
 	printf '## configuration checksums\n'
 	sha256sum /etc/nftables.conf /etc/ssh/sshd_config /etc/ssh/sshd_config.d/* /etc/default/etcd /etc/patroni/config.yml \
-		/etc/pgbouncer/pgbouncer.ini /etc/haproxy/haproxy.cfg /etc/squid/squid.conf /etc/pgpulse/*.yml /etc/sudoers /etc/sudoers.d/* 2>/dev/null || true
+		/etc/pgbouncer/pgbouncer.ini /etc/haproxy/haproxy.cfg /etc/squid/squid.conf /etc/pgpulse/*.yml \
+		/etc/postgresql/*/*/*.conf /etc/postgresql/*/*/conf.d/* /etc/apt/sources.list.d/* /etc/sudoers /etc/sudoers.d/* 2>/dev/null || true
 	printf '## programs installed outside the package manager\n'
 	find /usr/local -xdev -type f -perm /111 -exec sha256sum {} + 2>/dev/null || true
 	printf '## enabled systemd units and timers\n'
@@ -605,13 +738,15 @@ step_audit() {
 	nft list table inet pgcluster 2>/dev/null | grep -E 'counter packets' || true
 	printf '## outbound connections dropped by the firewall, last 24 hours\n'
 	journalctl -k --since '24 hours ago' --no-pager -o cat 2>/dev/null | grep 'pgcluster-out-drop' | grep -oE 'DST=[0-9.]+ .*DPT=[0-9]+|UID=[0-9]+' | paste - - 2>/dev/null | sort | uniq -c | sort -rn | head -20 || true
-	if [ "$ROLE" = db ]; then
+	if [ "$ROLE" != mon ]; then
 		printf '## PostgreSQL: roles, commands, pg_hba\n'
 		runuser -u postgres -- psql -XAt <<'SQL' 2>/dev/null || true
 select 'role ' || rolname || ' super=' || rolsuper || ' login=' || rolcanlogin || ' repl=' || rolreplication from pg_roles where rolname !~ '^pg_' order by 1;
 select name || ' = ' || setting from pg_settings where name in ('archive_command','restore_command','archive_mode','shared_preload_libraries','session_preload_libraries','local_preload_libraries','ssl') order by 1;
 select 'extension ' || extname from pg_extension order by 1;
 SQL
+	fi
+	if [ "$ROLE" = db ]; then
 		sha256sum "/var/lib/postgresql/$PG_VERSION/pgcluster/pg_hba.conf" 2>/dev/null || true
 		printf '## Patroni dynamic configuration (callbacks and commands would show here)\n'
 		"${CURL_MTLS[@]}" "https://$NODE_IP:8008/config" 2>/dev/null || true
@@ -639,6 +774,7 @@ case "$step" in
 	pgbouncer)      step_pgbouncer;;
 	haproxy)        step_haproxy;;
 	agent)          step_agent;;
+	metric-store)   step_metric_store;;
 	pgpulse)        step_pgpulse;;
 	verify)         step_verify "$@";;
 	audit)          step_audit;;

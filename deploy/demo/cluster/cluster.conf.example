@@ -21,10 +21,12 @@ MON_SSH_HOST="mon-01.example.net"
 PG01_IP="10.20.0.11"
 PG02_IP="10.20.0.12"
 MON_IP="10.20.0.10"
+STORE_IP="10.20.0.13"             # PGPulse's metric store, not part of the cluster
 
-# Resolvers mon-01 may query (IPv4, space separated). Database nodes get no DNS.
+# Resolvers mon-01 may query (IPv4, space separated). The other nodes get no DNS.
 DNS_SERVERS="10.20.0.2"
 
 # Hosts the package proxy on mon-01 may reach. Squid dstdomain syntax. The three
-# GitHub hosts are where every node downloads etcd from.
+# GitHub hosts are where the cluster nodes download etcd from, and
+# apt.postgresql.org is where store-01 gets PostgreSQL and TimescaleDB from.
 PROXY_ALLOW_DOMAINS=".ubuntu.com apt.postgresql.org github.com objects.githubusercontent.com release-assets.githubusercontent.com"

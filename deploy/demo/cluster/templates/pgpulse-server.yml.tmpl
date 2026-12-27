@@ -1,0 +1,26 @@
+# PGPulse server on mon-01. Rendered by deploy.sh from pgpulse-server.yml.tmpl and
+# pgpulse-cluster.yml.tmpl; installed as /etc/pgpulse/pgpulse.yml (0600 pgpulse).
+# The next deploy overwrites it.
+server:
+  listen: "127.0.0.1:8989"   # loopback only; open the pages through an SSH tunnel
+  log_level: info
+
+storage:
+  dsn: "host=@@STORE_IP@@ port=5432 dbname=pgpulse user=pgpulse sslmode=verify-full sslrootcert=/etc/pgpulse/tls/ca.crt passfile=/etc/pgpulse/secrets/store_pgpass"
+  use_timescaledb: true
+  retention_days: 30
+
+auth:
+  enabled: true
+  jwt_secret: "@@PGPULSE_JWT_SECRET@@"
+  initial_admin:             # used only while the metric store holds no user
+    username: admin
+    password: "@@PGPULSE_ADMIN_PASS@@"
+
+alerting:
+  enabled: true              # alerts show in the web pages; the firewall lets no mail out
+  default_channels: []
+
+os_metrics:
+  method: agent
+

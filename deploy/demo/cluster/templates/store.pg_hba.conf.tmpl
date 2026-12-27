@@ -1,0 +1,5 @@
+# Who may use PGPulse's metric store on @@NODE_NAME@@. Rendered by deploy.sh.
+# Administration works on the machine itself, as the system user postgres. Over
+# the network there is one role, for one database, from mon-01, with TLS.
+local    all      postgres               peer
+hostssl  pgpulse  pgpulse   @@MON_IP@@/32  scram-sha-256

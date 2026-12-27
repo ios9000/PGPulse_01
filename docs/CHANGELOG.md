@@ -1,3 +1,19 @@
+## [M17 cluster kit] — 2026-12-27 — the PGPulse server and its metric store
+
+It changes the setup kit in `deploy/demo/cluster/` and CI only, no PGPulse code.
+
+### Added
+- `deploy.sh all` installs `pgpulse-server` on `mon-01` as a hardened systemd service: user `pgpulse`, `127.0.0.1:8989` only, sign-in on, first admin with a generated password. The settings that had to be copied by hand are part of its configuration now.
+- **A fourth VM, `store-01`**, with PostgreSQL and TimescaleDB as PGPulse's metric store. It accepts SSH and port 5432 from `mon-01` only and reaches nothing else. The firewall and proxy rules on `mon-01` name it, so the approval code changes. `cluster.conf` needs `STORE_IP`.
+- `PGPULSE_SERVER_BIN` and `PGPULSE_SERVER_BIN_SHA256`, like those of the agent. For both programs `deploy.sh` also notices swapped files, and a server that was built without its web pages.
+- CI offers the `linux/amd64` build of `pgpulse-server` for download next to the agent, with its SHA-256 in the summary of the run.
+- The verification tests the server, the metric store and that metrics of every kind arrive from both nodes.
+
+### Fixed
+- The verification failed on "clock is synchronised" when a node had asked `mon-01` for the time before `mon-01` was ready, for example after a restart. It now asks again and waits up to 3 minutes.
+
+---
+
 ## [M17 cluster kit] — 2026-12-26 — pgpulse-agent as a CI download
 
 ### Added

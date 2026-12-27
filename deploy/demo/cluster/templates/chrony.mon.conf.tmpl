@@ -1,4 +1,5 @@
-# mon-01 serves time to the database nodes. Rendered by deploy.sh.
+# mon-01 serves time to the other nodes. Rendered by deploy.sh.
 bindaddress @@MON_IP@@
 allow @@PG01_IP@@/32
 allow @@PG02_IP@@/32
+allow @@STORE_IP@@/32
