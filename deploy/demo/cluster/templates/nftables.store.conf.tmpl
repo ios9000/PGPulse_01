@@ -1,0 +1,35 @@
+#!/usr/sbin/nft -f
+# Host firewall for store-01, the metric store of PGPulse. Rendered by deploy.sh.
+# Default drop in both directions. IPv6 is dropped except on loopback.
+# mon-01 is the only machine this one talks to; the monitored database nodes are not.
+flush ruleset
+
+table inet pgcluster {
+	chain input {
+		type filter hook input priority filter; policy drop;
+		ct state established,related accept
+		ct state invalid drop
+		iif "lo" accept
+		ip saddr @@MON_IP@@ icmp type echo-request accept
+		udp sport 67 udp dport 68 accept comment "DHCP lease renewal"
+		ip saddr @@MON_IP@@ tcp dport 22 accept comment "SSH from the bastion only"
+		ip saddr @@MON_IP@@ tcp dport 5432 accept comment "metric store, from the PGPulse server only"
+		limit rate 10/minute log prefix "pgcluster-in-drop: "
+		counter drop
+	}
+	chain forward {
+		type filter hook forward priority filter; policy drop;
+	}
+	chain output {
+		type filter hook output priority filter; policy drop;
+		ct state established,related accept
+		oif "lo" accept
+		ip daddr @@MON_IP@@ icmp type echo-request accept
+		udp sport 68 udp dport 67 accept comment "DHCP lease renewal"
+		ip daddr @@MON_IP@@ tcp dport 3128 accept comment "package proxy"
+		ip daddr @@MON_IP@@ tcp dport 6514 accept comment "log shipping (TLS)"
+		ip daddr @@MON_IP@@ udp dport 123 accept comment "time"
+		limit rate 30/minute log prefix "pgcluster-out-drop: " flags skuid
+		counter drop
+	}
+}

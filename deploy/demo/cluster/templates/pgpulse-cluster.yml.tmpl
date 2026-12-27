@@ -1,5 +1,4 @@
-# How a PGPulse server on mon-01 reads this cluster. Rendered by deploy.sh; installed as
-# /etc/pgpulse/pgpulse-cluster.yml. Copy both sections into the server's own config file.
+# How PGPulse reads this cluster. deploy.sh appends this part to pgpulse-server.yml.tmpl.
 # The files named here are installed on mon-01, readable by the user "pgpulse" only.
 connection_profiles:
   - name: cluster        # Patroni and the agents

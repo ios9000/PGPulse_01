@@ -1,0 +1,17 @@
+# PGPulse's metric store on @@NODE_NAME@@. Rendered by deploy.sh; read after postgresql.conf.
+listen_addresses = '@@NODE_IP@@'
+port = 5432
+max_connections = 50
+shared_buffers = 512MB
+password_encryption = 'scram-sha-256'
+ssl = on
+ssl_cert_file = '/etc/pgcluster/tls-postgres/node.crt'
+ssl_key_file = '/etc/pgcluster/tls-postgres/node.key'
+ssl_ca_file = '/etc/pgcluster/tls-postgres/ca.crt'
+ssl_min_protocol_version = 'TLSv1.2'
+shared_preload_libraries = 'timescaledb'
+timescaledb.telemetry_level = 'off'
+log_connections = on
+log_disconnections = on
+log_destination = 'syslog'
+logging_collector = off

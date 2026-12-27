@@ -1,0 +1,42 @@
+# pgpulse-server unit for @@NODE_NAME@@. Rendered by deploy.sh.
+[Unit]
+Description=PGPulse server (@@CLUSTER_NAME@@, @@NODE_NAME@@)
+After=network-online.target nftables.service
+Wants=network-online.target
+Requires=nftables.service
+# The metric store is on another machine and may come up later, so keep trying.
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+User=pgpulse
+Group=pgpulse
+ExecStart=/usr/local/bin/pgpulse-server -config /etc/pgpulse/pgpulse.yml
+Restart=on-failure
+RestartSec=10
+UMask=0077
+LimitCORE=0
+CapabilityBoundingSet=
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectProc=invisible
+ProtectClock=true
+ProtectControlGroups=true
+ProtectHostname=true
+ProtectKernelLogs=true
+ProtectKernelModules=true
+ProtectKernelTunables=true
+LockPersonality=true
+MemoryDenyWriteExecute=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=true
+RestrictRealtime=true
+RestrictSUIDSGID=true
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+
+[Install]
+WantedBy=multi-user.target

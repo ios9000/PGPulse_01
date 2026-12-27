@@ -8,7 +8,7 @@
 #   deploy.sh check                 validate cluster.conf and the secrets
 #   deploy.sh render                render every config into ~/.pgpulse-cluster/render
 #   deploy.sh exposure-plan         show the firewall, SSH and proxy rules and their approval code
-#   deploy.sh all --approve CODE    deploy the three VMs, then run the verification
+#   deploy.sh all --approve CODE    deploy the four VMs, then run the verification
 #   deploy.sh verify                run the verification and the negative tests again
 #   deploy.sh audit                 print the detection baseline of every node
 #   deploy.sh step NODE STEP [ARG]  run one node.sh step (see node.sh)
@@ -28,7 +28,7 @@ join_by() { local sep="$1"; shift; local out="" x; for x in "$@"; do out+="${out
 
 load_secrets() {
 	local f
-	for f in ca.crt ca.key passwords.conf mon-01.crt mon-01.key pg-01.crt pg-01.key pg-02.crt pg-02.key pgpulse.crt pgpulse.key; do
+	for f in ca.crt ca.key passwords.conf mon-01.crt mon-01.key pg-01.crt pg-01.key pg-02.crt pg-02.key store-01.crt store-01.key pgpulse.crt pgpulse.key; do
 		[ -s "$SECRETS_DIR/$f" ] || die "missing $SECRETS_DIR/$f (run pki.sh first)"
 	done
 	# shellcheck disable=SC1091
@@ -40,9 +40,10 @@ load_secrets() {
 }
 
 # render TEMPLATE OUTPUT: replace @@NAME@@ tokens; fail if one is left over.
-TOKENS=(CLUSTER_NAME PG_VERSION ADMIN_USER PG01_IP PG02_IP MON_IP NODE_NAME NODE_IP PEER_IP
+TOKENS=(CLUSTER_NAME PG_VERSION ADMIN_USER PG01_IP PG02_IP MON_IP STORE_IP NODE_NAME NODE_IP PEER_IP
 	ADMIN_ELEMENTS DNS_ELEMENTS BOOTSTRAP_RULES SSH_TCP_FORWARDING PROXY_ALLOW_DOMAINS
-	PG_SUPERUSER_PASS PG_REPL_PASS PATRONI_REST_PASS ETCD_PATRONI_PASS APP_PASS MONITOR_PASS HAPROXY_STATS_PASS)
+	PG_SUPERUSER_PASS PG_REPL_PASS PATRONI_REST_PASS ETCD_PATRONI_PASS APP_PASS MONITOR_PASS HAPROXY_STATS_PASS
+	PGPULSE_JWT_SECRET PGPULSE_ADMIN_PASS)
 render() {
 	local content name
 	content="$(cat "$HERE/templates/$1"; printf x)"; content="${content%x}"
@@ -61,15 +62,18 @@ render_node() {
 	cp "$HERE/node.sh" "$out/node.sh"
 	{
 		printf 'NODE_NAME=%q\nNODE_IP=%q\nCLUSTER_NAME=%q\nPG_VERSION=%q\nADMIN_USER=%q\n' "$NODE_NAME" "$NODE_IP" "$CLUSTER_NAME" "$PG_VERSION" "$ADMIN_USER"
-		printf 'PG01_IP=%q\nPG02_IP=%q\nMON_IP=%q\n' "$PG01_IP" "$PG02_IP" "$MON_IP"
+		printf 'PG01_IP=%q\nPG02_IP=%q\nMON_IP=%q\nSTORE_IP=%q\n' "$PG01_IP" "$PG02_IP" "$MON_IP" "$STORE_IP"
 	} >"$out/node.conf"
 	if [ "$node" = mon-01 ]; then
 		SSH_TCP_FORWARDING=yes   # the bastion forwards SSH and the UI tunnels
 		printf 'ROLE=mon\n' >>"$out/node.conf"
-		printf 'ETCD_ROOT_PASS=%q\nETCD_PATRONI_PASS=%q\nETCD_PGPULSE_PASS=%q\nAPP_PASS=%q\nMONITOR_PASS=%q\n' \
-			"$ETCD_ROOT_PASS" "$ETCD_PATRONI_PASS" "$ETCD_PGPULSE_PASS" "$APP_PASS" "$MONITOR_PASS" >"$out/secrets.conf"
+		printf 'ETCD_ROOT_PASS=%q\nETCD_PATRONI_PASS=%q\nETCD_PGPULSE_PASS=%q\nAPP_PASS=%q\nMONITOR_PASS=%q\nPGPULSE_STORE_PASS=%q\n' \
+			"$ETCD_ROOT_PASS" "$ETCD_PATRONI_PASS" "$ETCD_PGPULSE_PASS" "$APP_PASS" "$MONITOR_PASS" "$PGPULSE_STORE_PASS" >"$out/secrets.conf"
 		cp "$SECRETS_DIR/pgpulse.crt" "$SECRETS_DIR/pgpulse.key" "$out/tls/"
+		render pgpulse-server.yml.tmpl "$out/files/pgpulse.yml"
 		render pgpulse-cluster.yml.tmpl "$out/files/pgpulse-cluster.yml"
+		cat "$out/files/pgpulse-cluster.yml" >>"$out/files/pgpulse.yml"; rm "$out/files/pgpulse-cluster.yml"
+		render pgpulse-server.service.tmpl "$out/files/pgpulse-server.service"
 		render nftables.mon.conf.tmpl "$out/files/nftables.conf"
 		BOOTSTRAP_RULES=$'\t\tmeta skuid "_apt" tcp dport { 80, 443 } accept comment "BOOTSTRAP ONLY: apt before the proxy exists"'
 		render nftables.mon.conf.tmpl "$out/files/nftables.bootstrap.conf"
@@ -78,6 +82,13 @@ render_node() {
 		render rsyslog.receive.conf.tmpl "$out/files/rsyslog.conf"
 		render logrotate.remote.tmpl "$out/files/logrotate.remote"
 		render chrony.mon.conf.tmpl "$out/files/chrony.conf"
+	elif [ "$node" = store-01 ]; then
+		SSH_TCP_FORWARDING=no
+		printf 'ROLE=store\n' >>"$out/node.conf"
+		printf 'PGPULSE_STORE_PASS=%q\n' "$PGPULSE_STORE_PASS" >"$out/secrets.conf"
+		render nftables.store.conf.tmpl "$out/files/nftables.conf"
+		render store.postgresql.conf.tmpl "$out/files/store.postgresql.conf"
+		render store.pg_hba.conf.tmpl "$out/files/store.pg_hba.conf"
 	else
 		SSH_TCP_FORWARDING=no
 		if [ "$node" = pg-01 ]; then PEER_IP="$PG02_IP"; else PEER_IP="$PG01_IP"; fi
@@ -91,12 +102,16 @@ render_node() {
 		render pgbouncer.userlist.tmpl "$out/files/userlist.txt"
 		render pgpulse-agent.yml.tmpl "$out/files/pgpulse-agent.yml"
 		render pgpulse-agent.service.tmpl "$out/files/pgpulse-agent.service"
+	fi
+	if [ "$node" != mon-01 ]; then
 		render rsyslog.forward.conf.tmpl "$out/files/rsyslog.conf"
 		render chrony.db.sources.tmpl "$out/files/chrony.sources"
 	fi
+	if [ "$node" != store-01 ]; then
+		render etcd.default.tmpl "$out/files/etcd.default"
+		render etcd.service.tmpl "$out/files/etcd.service"
+	fi
 	render sshd.conf.tmpl "$out/files/sshd.conf"
-	render etcd.default.tmpl "$out/files/etcd.default"
-	render etcd.service.tmpl "$out/files/etcd.service"
 }
 
 render_all() {
@@ -111,36 +126,65 @@ render_all() {
 	for node in "${NODES[@]}"; do render_node "$node"; done
 }
 
-# The agent runs on the database nodes. It is built from this checkout; set
-# PGPULSE_AGENT_BIN to ship a binary that was built elsewhere, and
-# PGPULSE_AGENT_BIN_SHA256 to ship it only if it has that checksum.
-add_agent() {
-	local bin="$RENDER_DIR/pgpulse-agent" want="${PGPULSE_AGENT_BIN_SHA256:-}" sum version node
+# ship_binary NAME PREFIX NODE...: put a program into the bundles of the nodes that run it.
+# It is built from this checkout, or taken from PREFIX_BIN when that is set. PREFIX_BIN_SHA256
+# ships such a file only if it has that checksum.
+ship_binary() {
+	local name="$1" var="$2_BIN" sumvar="$2_BIN_SHA256" sum node; shift 2
+	local file="${!var:-}" want="${!sumvar:-}" bin="$RENDER_DIR/$name"
 	want="${want,,}"   # PowerShell's Get-FileHash prints capitals
 	if [ -n "$want" ]; then
-		[ -n "${PGPULSE_AGENT_BIN:-}" ] || die "PGPULSE_AGENT_BIN_SHA256 is set without PGPULSE_AGENT_BIN"
-		[[ "$want" =~ ^[0-9a-f]{64}$ ]] || die "PGPULSE_AGENT_BIN_SHA256 is not a SHA-256 checksum (64 hexadecimal digits)"
+		[ -n "$file" ] || die "$sumvar is set without $var"
+		[[ "$want" =~ ^[0-9a-f]{64}$ ]] || die "$sumvar is not a SHA-256 checksum (64 hexadecimal digits)"
 	fi
-	if [ -n "${PGPULSE_AGENT_BIN:-}" ]; then
-		cp "$PGPULSE_AGENT_BIN" "$bin"
-	else
-		command -v go >/dev/null || die "go is not installed; install it or set PGPULSE_AGENT_BIN to a pgpulse-agent for linux/amd64"
-		version="$(git -C "$HERE" describe --always --dirty --abbrev=12)"
-		info "building pgpulse-agent $version"
-		(cd "$HERE/../../.." && CGO_ENABLED=0 GOOS=linux GOARCH=amd64 \
-			go build -trimpath -ldflags "-s -w -X main.Version=$version" -o "$bin" ./cmd/pgpulse-agent) || die "pgpulse-agent does not build"
-	fi
-	[[ "$(head -c 20 "$bin" | od -An -v -tx1 | tr -d ' \n')" =~ ^7f454c4602.{26}3e00$ ]] || die "the agent binary is not for linux/amd64"
+	if [ -n "$file" ]; then cp "$file" "$bin" || die "cannot read $file, named in $var"; else "build_${name//-/_}" "$bin"; fi
+	[[ "$(head -c 20 "$bin" | od -An -v -tx1 | tr -d ' \n')" =~ ^7f454c4602.{26}3e00$ ]] || die "the $name binary is not for linux/amd64"
+	# Go records the program's import path in the file, so two swapped files are noticed here.
+	grep -aqF "PGPulse_01/cmd/$name" "$bin" || die "${file:-the build result} is not $name"
 	sum="$(sha256sum <"$bin" | cut -d' ' -f1)"
 	if [ -n "$want" ]; then
-		[ "$sum" = "$want" ] || die "$PGPULSE_AGENT_BIN has the SHA-256 $sum, expected $want; nothing was sent to the nodes"
-		info "pgpulse-agent sha256 $sum (matches PGPULSE_AGENT_BIN_SHA256)"
-	elif [ -n "${PGPULSE_AGENT_BIN:-}" ]; then
-		info "pgpulse-agent sha256 $sum (not checked, PGPULSE_AGENT_BIN_SHA256 is not set)"
+		[ "$sum" = "$want" ] || die "$file has the SHA-256 $sum, expected $want; nothing was sent to the nodes"
+		info "$name sha256 $sum (matches $sumvar)"
+	elif [ -n "$file" ]; then
+		info "$name sha256 $sum (not checked, $sumvar is not set)"
 	else
-		info "pgpulse-agent sha256 $sum"
+		info "$name sha256 $sum"
 	fi
-	for node in pg-01 pg-02; do cp "$bin" "$RENDER_DIR/$node/pgpulse-agent"; done
+	for node in "$@"; do cp "$bin" "$RENDER_DIR/$node/$name"; done
+}
+
+go_build() { # go_build NAME OUTPUT LDFLAGS
+	(cd "$HERE/../../.." && CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags "$3" -o "$2" "./cmd/$1") \
+		|| die "$1 does not build"
+}
+
+build_pgpulse_agent() {
+	command -v go >/dev/null || die "go is not installed; install it or set PGPULSE_AGENT_BIN to a pgpulse-agent for linux/amd64"
+	local version; version="$(git -C "$HERE" describe --always --dirty --abbrev=12)"
+	info "building pgpulse-agent $version"
+	go_build pgpulse-agent "$1" "-s -w -X main.Version=$version"
+}
+
+# The server carries the web pages inside, so they are built first.
+build_pgpulse_server() {
+	if ! command -v go >/dev/null || ! command -v npm >/dev/null; then
+		die "go and npm are needed to build pgpulse-server; install them or set PGPULSE_SERVER_BIN to a pgpulse-server for linux/amd64"
+	fi
+	local web="$HERE/../../../web" keep="$RENDER_DIR/tsconfig.tsbuildinfo"
+	info "building pgpulse-server and its web pages"
+	# The web build rewrites this tracked file, which would mark the next agent build as changed.
+	cp "$web/tsconfig.tsbuildinfo" "$keep"
+	(cd "$web" && npm ci --no-audit --no-fund && npm run build) >"$RENDER_DIR/web-build.log" 2>&1 \
+		|| { cp "$keep" "$web/tsconfig.tsbuildinfo"; tail -20 "$RENDER_DIR/web-build.log" >&2; die "the web pages do not build"; }
+	cp "$keep" "$web/tsconfig.tsbuildinfo"
+	go_build pgpulse-server "$1" "-s -w"
+}
+
+add_binaries() {
+	ship_binary pgpulse-agent PGPULSE_AGENT pg-01 pg-02
+	ship_binary pgpulse-server PGPULSE_SERVER mon-01
+	# A server built without the web build starts, but shows an empty page.
+	grep -aqE 'dist/assets/[A-Za-z0-9_-]+\.js' "$RENDER_DIR/pgpulse-server" || die "the pgpulse-server binary holds no web pages; build them before the server"
 }
 
 exposure_files() {
@@ -201,7 +245,7 @@ deploy_all() {
 	local node
 	render_all
 	require_approval "${APPROVE:-}"
-	add_agent
+	add_binaries
 
 	ship mon-01
 	for s in ssh "firewall bootstrap" packages tls proxy etcd-install time logs "firewall final"; do step mon-01 "$s"; done
@@ -209,8 +253,10 @@ deploy_all() {
 		ship "$node"
 		for s in ssh "firewall final" packages tls etcd-install time logs; do step "$node" "$s"; done
 	done
+	ship store-01
+	for s in ssh "firewall final" packages tls time logs metric-store; do step store-01 "$s"; done
 
-	for node in "${NODES[@]}"; do step "$node" etcd; done
+	for node in "${ETCD_NODES[@]}"; do step "$node" etcd; done
 	step mon-01 etcd-wait
 	step mon-01 etcd-auth
 
@@ -228,9 +274,9 @@ deploy_all() {
 verify_all() {
 	local token node
 	token="pgcluster-verify-$(date +%s)-$RANDOM"
-	for node in pg-01 pg-02; do step "$node" "verify $token"; done
+	for node in pg-01 pg-02 store-01; do step "$node" "verify $token"; done
 	step mon-01 "verify $token"
-	info "verification passed on all three nodes"
+	info "verification passed on all four nodes"
 }
 
 cmd="${1:-}"; [ $# -gt 0 ] && shift
