@@ -169,6 +169,14 @@ add_postgresql_archive() {
 		|| die "cannot read apt.postgresql.org through the package proxy; is it in PROXY_ALLOW_DOMAINS?"
 }
 
+# createcluster.conf keeps the package from creating its default cluster "main" on port 5432.
+# An image that came with PostgreSQL can have one all the same. It may hold data, so it is not dropped here.
+refuse_other_clusters() {
+	local found
+	found="$(pg_lsclusters -h | awk '$2 != "pgpulse" {print $1 "/" $2}' | tr '\n' ' ')"
+	[ -z "$found" ] || die "this machine already has a PostgreSQL cluster: $found; if nothing in it is needed, remove it with 'pg_dropcluster --stop VERSION NAME' and run the deploy again"
+}
+
 step_packages() {
 	if [ "$ROLE" = mon ]; then require_firewall allow-bootstrap; else require_firewall; write_apt_proxy; fi
 	block_service_start
@@ -190,6 +198,7 @@ step_packages() {
 	# Nothing runs until its hardened configuration is written by a later step.
 	systemctl disable --now etcd patroni pgbouncer haproxy squid >/dev/null 2>&1 || true
 	unblock_service_start; trap - EXIT
+	if [ "$ROLE" != mon ]; then refuse_other_clusters; fi
 	if [ "$ROLE" != store ]; then
 		service_user etcd      # etcd itself comes from etcd-install, not from a package
 		service_user pgpulse   # the agent on the database nodes, the server on mon-01
@@ -740,7 +749,8 @@ step_audit() {
 	journalctl -k --since '24 hours ago' --no-pager -o cat 2>/dev/null | grep 'pgcluster-out-drop' | grep -oE 'DST=[0-9.]+ .*DPT=[0-9]+|UID=[0-9]+' | paste - - 2>/dev/null | sort | uniq -c | sort -rn | head -20 || true
 	if [ "$ROLE" != mon ]; then
 		printf '## PostgreSQL: roles, commands, pg_hba\n'
-		runuser -u postgres -- psql -XAt <<'SQL' 2>/dev/null || true
+		local db=postgres; if [ "$ROLE" = store ]; then db=pgpulse; fi   # extensions are listed per database
+		runuser -u postgres -- psql -XAtd "$db" <<'SQL' 2>/dev/null || true
 select 'role ' || rolname || ' super=' || rolsuper || ' login=' || rolcanlogin || ' repl=' || rolreplication from pg_roles where rolname !~ '^pg_' order by 1;
 select name || ' = ' || setting from pg_settings where name in ('archive_command','restore_command','archive_mode','shared_preload_libraries','session_preload_libraries','local_preload_libraries','ssl') order by 1;
 select 'extension ' || extname from pg_extension order by 1;

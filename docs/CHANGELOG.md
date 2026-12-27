@@ -1,3 +1,14 @@
+## [M17 cluster kit] — 2026-12-27 — checks before the first real deploy
+
+### Changed
+- `PG_VERSION` in `cluster.conf` must be 16. Other values were accepted before, but Ubuntu 24.04 has packages for 16 only, so the deploy failed later.
+- The deploy stops when a machine already has a PostgreSQL cluster, for example from the provider's image, instead of failing on port 5432. It names the command that removes it.
+
+### Fixed
+- The audit of `store-01` lists the extensions of the `pgpulse` database, TimescaleDB among them.
+
+---
+
 ## [M17 cluster kit] — 2026-12-27 — the PGPulse server and its metric store
 
 It changes the setup kit in `deploy/demo/cluster/` and CI only, no PGPulse code.
