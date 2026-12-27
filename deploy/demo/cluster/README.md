@@ -52,8 +52,8 @@ Check these before the first run on real VMs:
 - **Processor.** The VMs must be amd64 (x86-64). The etcd archive is pinned for
   that architecture only, and the setup stops on any other.
 - **Memory.** The spec's floor of 2 GB RAM applies to the database nodes only.
-  `mon-01` should keep 4 GB: it will also carry the PGPulse server and its
-  metric store.
+  `mon-01` needs at least 4 GB, because it will also carry the PGPulse server and
+  its metric store. 6 to 8 GB are recommended when the budget allows.
 - **Other login users.** The SSH step removes the `authorized_keys` of every
   account except `ADMIN_USER`, including the image's default user such as
   `ubuntu`. Make sure `ADMIN_USER` can log in and use sudo first.
@@ -76,7 +76,7 @@ commit, copy it over and name it in the deploy:
 
 ```bash
 # on the build machine
-CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags "-s -w -X main.Version=$(git describe --always --dirty)" -o pgpulse-agent ./cmd/pgpulse-agent
+CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags "-s -w -X main.Version=$(git describe --always --dirty --abbrev=12)" -o pgpulse-agent ./cmd/pgpulse-agent
 sha256sum pgpulse-agent
 
 # on the workstation
@@ -84,6 +84,14 @@ export PGPULSE_AGENT_BIN=~/Downloads/pgpulse-agent
 export PGPULSE_AGENT_BIN_SHA256=<checksum printed on the build machine>
 deploy/demo/cluster/deploy.sh all --approve <code>
 ```
+
+CI builds the same binary for every commit on `master`. Open the latest successful
+[CI run](https://github.com/ios9000/PGPulse_01/actions/workflows/ci.yml?query=branch%3Amaster+is%3Asuccess),
+download `pgpulse-agent-linux-amd64` under "Artifacts" and unpack it. The checksum
+is in the summary of the run. To check the download independently, build the same
+commit from a clean checkout with the command above: the checksum is normally the
+same. The download needs a GitHub login and expires, after 90 days by default; each
+push to `master` and the weekly run create a new one.
 
 `deploy.sh all` stops before it contacts any node if the checksum differs. It
 prints the checksum of the agent that it ships; `deploy.sh audit` shows the

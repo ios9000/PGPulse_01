@@ -1,3 +1,13 @@
+## [M17 cluster kit] — 2026-12-26 — pgpulse-agent as a CI download
+
+### Added
+- CI offers the `linux/amd64` build of `pgpulse-agent` for download on every push to `master` and once a week, with its SHA-256 in the summary of the run. With it, `deploy/demo/cluster/deploy.sh` needs no Go on the workstation.
+
+### Changed
+- The kit's README recommends 6 to 8 GB of RAM for `mon-01`; 4 GB stay the minimum.
+
+---
+
 ## [M17 hardened clients 4] — 2026-12-26 — the cluster kit is ready for PGPulse
 
 Last of four parts of `docs/specs/hardened-clients.md`. It changes the setup kit in `deploy/demo/cluster/` only, no PGPulse code.

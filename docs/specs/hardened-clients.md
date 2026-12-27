@@ -156,6 +156,6 @@ one secret cannot serve both purposes. The agent is not a user or an adapter in 
 | 1 | Profiles and Patroni client: `ca_file`, `cert_file`, `key_file`, `server_name`, `patroni_profile` | merged (PR 39) |
 | 2 | etcd client on the v3 API: `username`, `password_file`, `etcd_profile` | merged (PR 40) |
 | 3 | Agent TLS and authentication, in the agent and in the server's scraper: `token_file`, `agent_profile` | merged (PR 41) |
-| 4 | Cluster kit: client-only certificate and etcd user for PGPulse, etcd 3.5.37, the agent on both database nodes, new negative tests. Opens port 9187 from the management node, so it needs the owner's explicit approval | built, open for review |
+| 4 | Cluster kit: client-only certificate and etcd user for PGPulse, etcd 3.5.37, the agent on both database nodes, new negative tests. Opens port 9187 from the management node, so it needed the owner's explicit approval | merged (PR 42) |
 
 A key is accepted by the server only from the pull request that makes it work.
