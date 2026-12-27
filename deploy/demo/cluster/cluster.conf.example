@@ -4,7 +4,7 @@
 # tree) and edit it there. It is sourced by bash. Do not commit the edited copy.
 
 CLUSTER_NAME="pgpulse-demo"      # Patroni scope and etcd cluster token
-PG_VERSION="16"
+PG_VERSION="16"                  # the only version Ubuntu 24.04 has packages for
 
 # The only account that may log in over SSH. It must already exist on every VM
 # with your public key in ~/.ssh/authorized_keys and with sudo rights.

@@ -43,7 +43,8 @@ load_conf() {
 	[[ "$CLUSTER_NAME" =~ ^[a-z0-9][a-z0-9-]{1,30}$ ]] || die "CLUSTER_NAME must be lowercase letters, digits and dashes"
 	[[ "$ADMIN_USER" =~ ^[a-z_][a-z0-9_-]{0,30}$ ]] || die "ADMIN_USER is not a valid user name"
 	case "$ADMIN_USER" in root|postgres|etcd|haproxy|proxy|syslog|pgbouncer|pgpulse) die "ADMIN_USER must not be a service account or root";; esac
-	[[ "$PG_VERSION" =~ ^1[4-8]$ ]] || die "PG_VERSION must be 14 to 18"
+	# Ubuntu 24.04 packages this version only, and the setup needs psql 15 or later (\getenv).
+	[ "$PG_VERSION" = 16 ] || die "PG_VERSION must be 16, the version that Ubuntu 24.04 has packages for"
 	for v in PG01_IP PG02_IP MON_IP STORE_IP; do is_ipv4 "${!v}" || die "$v is not an IPv4 address"; done
 	[ -z "$(printf '%s\n' "$PG01_IP" "$PG02_IP" "$MON_IP" "$STORE_IP" | sort | uniq -d)" ] || die "the four private addresses must differ"
 	local c ip prefix
